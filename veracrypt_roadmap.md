@@ -1,8 +1,20 @@
 # VeraCrypt Android – turvallisuus- ja toteutustiekartta
 
-## Toteutustilanne 2026-08-20
+## Jatkopiste 2026-09-20
 
-- Vaiheet 1–4: toteutettu ja paikalliset debug/release-buildit läpäisty.
+Uusin paikallinen korjaus- ja testinäyttö sekä seuraava työvaihe ovat tiedostossa
+`docs/CHECKPOINT_2026-09-20.md`. ExFAT:n alustamattoman datan vuoto,
+checksum-overflow ja lyhyiden lukujen virhepolut on korjattu. Vaiheet 3–8
+pysyvät osittaisina; vaiheet 9–11 pysyvät lukittuina. Alla on elokuun tilanne.
+
+## Toteutustilanne 2026-08-29
+
+- Vaiheet 1–2: toteutettu ja niiden paikalliset hyväksymiskriteerit on
+  todennettu. Vaiheen 3 koodi on toteutettu, mutta laitetason elinkaaritestien
+  runtime-ajo puuttuu. Vaihe 4 on osittain toteutettu: paikalliset KAT- ja
+  negative-testit ovat olemassa, mutta virallinen VeraCrypt-korpus, molempien
+  ABI:en runtime-näyttö ja ei-AES-headerin yksiselitteinen unsupported-luokitus
+  puuttuvat.
 - Vaiheet 5–7: koodi ja deterministiset FAT32/exFAT/SAF-regressiotestit
   toteutettu; FAT32-fixture sisältää 192 KiB:n moniklusteritiedoston ja exFAT-
   fixture fragmentoidun FAT-ketjun. BPB-, FAT- ja directory-fuzzerit läpäisivät
@@ -21,6 +33,10 @@
 - Vaiheet 9–11: eivät ole aktivoitavissa ennen vaiheen 8 auditointiporttia.
   Turvallinen suunnittelurajaus on dokumentoitu tiedostossa
   `docs/FUTURE_MUTATION_DESIGN.md`; write/create/NTFS/FUSE pysyvät poissa API:sta.
+
+Hyväksymiskriteerien suora näyttö ja avoimet portit on eritelty tiedostossa
+`docs/ROADMAP_ACCEPTANCE_EVIDENCE.md`. Aiemmat löydökset tämän dokumentin
+luvuissa 1–5 ovat historiallinen auditointisnapshot, eivät nykytilan väitteitä.
 
 ## 1. Yhteenveto ja julkaisupäätös
 

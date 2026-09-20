@@ -66,12 +66,25 @@ jobs:
           echo "b030a4c46cdad4393bc6f946c594c715441c27303c2b3220374ca33648d735f1  core-native/src/androidTest/assets/test.vc" | sha256sum -c -
           echo "cf1e00580f843269cc7480a079a43fdc23c0416741e6591c20a86b15e5de8a20  core-native/src/androidTest/assets/fat32_test.vc" | sha256sum -c -
           echo "cc1f6a4527a465c5c7e0e6f34775ef53c92921042e2f8999a06c4a2e0cd94648  core-native/src/androidTest/assets/exfat_test.vc" | sha256sum -c -
+          echo "d1032368889f76df5b9f308974d0880cb66c8ab74882a120ee83149c8fb8231c  core-native/src/androidTest/assets/exfat_uninitialized_test.vc" | sha256sum -c -
 
       - name: Build debug APK (includes NDK/JNI compilation)
         run: ./gradlew :app:assembleDebug --stacktrace
 
       - name: Run unit tests
         run: ./gradlew :core-api:test :app:testDebugUnitTest --stacktrace
+
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug :core-native:lintDebug :provider-saf:lintDebug --stacktrace
+
+      - name: Configure host sanitizer regressions
+        run: cmake -S core-native/fuzz -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build host sanitizer regressions
+        run: cmake --build build/fuzz --target validation_regression_test engine_regression_test --parallel
+
+      - name: Run host sanitizer regressions
+        run: ctest --test-dir build/fuzz --output-on-failure
 
       - name: Upload debug APK
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -106,6 +119,7 @@ jobs:
           echo "b030a4c46cdad4393bc6f946c594c715441c27303c2b3220374ca33648d735f1  core-native/src/androidTest/assets/test.vc" | sha256sum -c -
           echo "cf1e00580f843269cc7480a079a43fdc23c0416741e6591c20a86b15e5de8a20  core-native/src/androidTest/assets/fat32_test.vc" | sha256sum -c -
           echo "cc1f6a4527a465c5c7e0e6f34775ef53c92921042e2f8999a06c4a2e0cd94648  core-native/src/androidTest/assets/exfat_test.vc" | sha256sum -c -
+          echo "d1032368889f76df5b9f308974d0880cb66c8ab74882a120ee83149c8fb8231c  core-native/src/androidTest/assets/exfat_uninitialized_test.vc" | sha256sum -c -
 
       - name: Enable KVM for hardware acceleration
         run: |

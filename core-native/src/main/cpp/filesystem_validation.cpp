@@ -275,9 +275,11 @@ bool parse_exfat_file_entry_set(const uint8_t* entries, std::size_t length,
 
     const uint64_t validDataLength = read_le64(stream + 8);
     const uint64_t dataLength = read_le64(stream + 24);
-    if (validDataLength > dataLength) return false;
+    const bool isDirectory = (read_le16(entries + 4) & 0x10u) != 0u;
+    if (validDataLength > dataLength || (isDirectory && validDataLength != dataLength))
+        return false;
     const uint32_t timestamp = read_le32(entries + 12);
-    *output = {std::move(name), (read_le16(entries + 4) & 0x10u) != 0u,
+    *output = {std::move(name), isDirectory,
                (stream[1] & 0x02u) != 0u, (uint16_t)(timestamp >> 16),
                (uint16_t)timestamp, read_le32(stream + 20), validDataLength,
                dataLength};
@@ -299,7 +301,8 @@ uint16_t exfat_set_checksum_update(uint16_t checksum, const uint8_t entry[32],
     if (entry == nullptr) return checksum;
     for (std::size_t index = 0; index < 32u; ++index) {
         if (primaryEntry && (index == 2u || index == 3u)) continue;
-        checksum = (uint16_t)(((checksum << 15u) | (checksum >> 1u)) + entry[index]);
+        const uint32_t rotated = ((uint32_t)checksum << 15u) | ((uint32_t)checksum >> 1u);
+        checksum = (uint16_t)(rotated + (uint32_t)entry[index]);
     }
     return checksum;
 }

@@ -686,6 +686,7 @@ struct DirEntry {
     uint64_t    recordSector; // logical sector where primary entry starts
     uint32_t    recordOffset; // byte offset within recordSector (0..sectorSize-32)
     bool        noFatChain;   // exFAT contiguous allocation flag; false for FAT32
+    uint64_t    validDataLength = 0u; // exFAT initialized prefix; unused for FAT32
 };
 
 static constexpr size_t MAX_DIRECTORY_ENTRIES = 100000u;
@@ -1263,7 +1264,8 @@ static std::vector<DirEntry> exfat_list_cluster(int fd, const ExFatInfo& ei,
                         results.push_back({std::move(fields.name), fields.isDirectory,
                                            fields.dataLength, fields.modifiedDate,
                                            fields.modifiedTime, fields.firstCluster,
-                                           primarySector, primaryOffset, fields.noFatChain});
+                                           primarySector, primaryOffset, fields.noFatChain,
+                                           fields.validDataLength});
                     }
                     pendingExpectedEntries = 0u;
                     pendingEntryCount = 0u;
@@ -1489,7 +1491,7 @@ static ssize_t fat32_read_file_data(int fd, const Fat32Info& fi,
     for (uint64_t i = 0; i < clusterIdx; i++) {
         if (!visited.insert(cluster).second) return -1;
         cluster = fat32_next_cluster(fd, fi, cluster);
-        if (cluster >= 0x0FFFFFF8u) return 0;
+        if (cluster >= 0x0FFFFFF8u) return -1;
     }
 
     uint64_t offsetInCluster = offset % clusterBytes;
@@ -1505,7 +1507,7 @@ static ssize_t fat32_read_file_data(int fd, const Fat32Info& fi,
         while (toRead > 0 && secIdx < (uint32_t)fi.sectorsPerCluster) {
             uint8_t sec[VC_MAX_SECTOR_SIZE];
             if (!vc_read_sector(fd, firstSec + secIdx, sec)) {
-                return totalRead > 0 ? totalRead : -1;
+                return -1;
             }
             int32_t copyLen = (int32_t)std::min((int64_t)(g_session.sectorSize - offInSec), toRead);
             memcpy(buf + totalRead, sec + offInSec, (size_t)copyLen);
@@ -1588,8 +1590,13 @@ static ssize_t exfat_read_file_data(int fd, const ExFatInfo& ei,
     if (length <= 0 || entry.firstCluster < 2u || offset >= (uint64_t)entry.sizeBytes)
         return 0;
 
-    int64_t toRead = (int64_t)std::min((uint64_t)length,
-                                        (uint64_t)entry.sizeBytes - offset);
+    if (entry.validDataLength > entry.sizeBytes) return -1;
+    const uint64_t requestedLength = std::min((uint64_t)length, entry.sizeBytes - offset);
+    // exFAT 7.6.5: bytes beyond ValidDataLength are undefined on disk and must
+    // be returned as zeroes. Never decrypt that tail into the caller's buffer.
+    memset(buf, 0, (size_t)requestedLength);
+    if (offset >= entry.validDataLength) return (ssize_t)requestedLength;
+    int64_t toRead = (int64_t)std::min(requestedLength, entry.validDataLength - offset);
     uint32_t clusterBytes = ei.sectorsPerCluster * (uint32_t)ei.bytesPerSector;
 
     // Advance to the cluster that contains `offset`
@@ -1600,7 +1607,7 @@ static ssize_t exfat_read_file_data(int fd, const ExFatInfo& ei,
     for (uint64_t i = 0; i < clusterIdx; i++) {
         if (!entry.noFatChain && !visited.insert(cluster).second) return -1;
         cluster = entry.noFatChain ? cluster + 1u : exfat_next_cluster(fd, ei, cluster);
-        if (cluster >= 0xFFFFFFF8u) return 0;
+        if (cluster >= 0xFFFFFFF8u) return -1;
     }
 
     uint64_t offsetInCluster = offset % clusterBytes;
@@ -1617,7 +1624,7 @@ static ssize_t exfat_read_file_data(int fd, const ExFatInfo& ei,
         while (toRead > 0 && secIdx < ei.sectorsPerCluster) {
             uint8_t sec[VC_MAX_SECTOR_SIZE];
             if (!vc_read_sector(fd, firstSec + secIdx, sec)) {
-                return totalRead > 0 ? totalRead : -1;
+                return -1;
             }
             int32_t copyLen = (int32_t)std::min((int64_t)((uint32_t)ei.bytesPerSector - offInSec), toRead);
             memcpy(buf + totalRead, sec + offInSec, (size_t)copyLen);
@@ -1636,7 +1643,7 @@ static ssize_t exfat_read_file_data(int fd, const ExFatInfo& ei,
         }
     }
 
-    return toRead == 0 ? totalRead : -1;
+    return toRead == 0 ? (ssize_t)requestedLength : -1;
 }
 
 

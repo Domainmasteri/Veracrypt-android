@@ -1,5 +1,28 @@
 # VeraCrypt Android – tarkka jatkotilanne
 
+## Uusin jatkopiste 2026-09-20 (UTC)
+
+Uusin näyttö ja tarkka työtilanne: projektin `docs/CHECKPOINT_2026-09-20.md`.
+Alla oleva elokuun teksti säilyy historiana. Elokuun 29. päivän aiemmat
+käyttäjämuutokset ja hyväksymisnäyttö on säilytetty.
+
+- Korjattu exFAT ValidDataLength -tietovuoto, checksum-laskennan UBSan-overflow,
+  FAT32/exFAT:n lyhyen luvun virhepolut sekä providerien mode/cancellation.
+- Lisätty tuotantolukijan host-regressio, uusi salattu testifixture ja
+  instrumentaatiotestejä. Host CTest 2/2 ja kolme 50 000 ajon fuzzeria läpäisivät.
+- Lopullinen 257 tehtävän lint/debug/test-APK/JVM-matriisi läpäisi (1m4s).
+  Myös molempien ABI:en lopullinen sanitizer-koonti läpäisi (37 tehtävää, 28s).
+- Koontityöpuu `/tmp/veracrypt-checkpoint-mAzcRe`, Gradle-cache
+  `/tmp/veracrypt-gradle`, host-koonti `/tmp/veracrypt-fuzz-september`.
+- Ei Android-laitetta/KVM:ää. Virallinen interop, riippumaton auditointi ja
+  branch protection ovat avoinna; vaiheet 9–11 pysyvät lukittuina.
+- Seuraava paikallinen tarkistus: URI-/document-ID-grantin sitominen sessioon,
+  jotta vanha grant ei voi lukea uuden säiliön samaa polkua.
+- Käyttäjä pyysi checkpointin, commitin, pushin ja pysäytyksen. Muutokset
+  tallennetaan main-haaraan ja pushataan originiin. Paikalliset `.orig`-varmuuskopiot
+  säilyvät versionhallinnan ulkopuolella. Seuraavaksi jatketaan vain uudella pyynnöllä.
+
+
 Päivitetty: 2026-08-20 (UTC)
 
 ## 1. Tavoite ja työjärjestys

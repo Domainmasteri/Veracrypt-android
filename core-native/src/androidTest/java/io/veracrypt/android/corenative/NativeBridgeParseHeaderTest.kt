@@ -121,6 +121,33 @@ class NativeBridgeParseHeaderTest {
     }
 
     @Test
+    fun exfat_uninitializedTail_returnsZerosFromMetadataBoundary() {
+        val pfd = assetToPfd("exfat_uninitialized_test.vc")
+        val password = "test".toByteArray()
+        val session = try {
+            NativeBridge.nativeOpen(pfd.fd, password)
+        } finally {
+            password.fill(0)
+            pfd.close()
+        }
+        assertTrue(session > 0L)
+        try {
+            val file = requireNotNull(NativeBridge.nativeListDir(session, "/NESTED")).single()
+            assertEquals(700L, file.sizeBytes)
+            val expected = ByteArray(700) { index ->
+                if (index < 513) (index * 29 + 11).toByte() else 0
+            }
+            assertArrayEquals(expected, NativeBridge.nativeReadFile(session, file.path, 0, 700))
+            assertArrayEquals(expected.copyOfRange(490, 590),
+                NativeBridge.nativeReadFile(session, file.path, 490, 100))
+            assertArrayEquals(ByteArray(50),
+                NativeBridge.nativeReadFile(session, file.path, 650, 100))
+        } finally {
+            NativeBridge.nativeClose(session)
+        }
+    }
+
+    @Test
     fun exfat_nestedFragmentedFatChain_andCrossClusterRead_work() {
         val pfd = assetToPfd("exfat_test.vc")
         val password = "test".toByteArray()

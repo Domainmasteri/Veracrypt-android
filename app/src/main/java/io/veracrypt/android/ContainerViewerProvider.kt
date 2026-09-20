@@ -81,11 +81,12 @@ class ContainerViewerProvider : ContentProvider() {
         mode: String,
         signal: CancellationSignal?
     ): ParcelFileDescriptor {
-        if (!mode.startsWith("r") || mode.contains('w') || mode.contains('+')) {
+        if (mode != "r") {
             throw UnsupportedOperationException("Read-only provider")
         }
+        signal?.throwIfCanceled()
         val session = VeraCryptDocumentsProvider.mountedSessionOrNull()
-            ?: throw IllegalStateException("No mounted container")
+            ?: throw FileNotFoundException("No mounted container")
         val requestedPath = requirePath(uri)
         val entry = lookupEntry(session, requestedPath)
             ?: throw FileNotFoundException("Unknown container entry")
@@ -114,10 +115,11 @@ class ContainerViewerProvider : ContentProvider() {
                         if (toRead <= 0) break
                         val chunk = session.read(requestedPath, offset, toRead)
                             ?: throw FileNotFoundException("Could not read $requestedPath")
-                        if (chunk.isEmpty()) break
+                        if (chunk.size != toRead) {
+                            throw java.io.IOException("Incomplete container read")
+                        }
                         out.write(chunk)
                         offset += chunk.size
-                        if (chunk.size < toRead) break
                     }
                     out.flush()
                     writeEnd.close()
@@ -133,7 +135,7 @@ class ContainerViewerProvider : ContentProvider() {
             }
         }.apply {
             isDaemon = true
-            name = "viewer-${requestedPath.substringAfterLast('/')}"
+            name = "veracrypt-viewer-stream"
         }
         sessionCancellation = session.onClose {
             runCatching { writeEnd.closeWithError("Container unmounted") }
@@ -148,16 +150,21 @@ class ContainerViewerProvider : ContentProvider() {
         return readEnd
     }
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? =
+        throw UnsupportedOperationException("Read-only provider")
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun delete(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?
+    ): Int = throw UnsupportedOperationException("Read-only provider")
 
     override fun update(
         uri: Uri,
         values: ContentValues?,
         selection: String?,
         selectionArgs: Array<out String>?
-    ): Int = 0
+    ): Int = throw UnsupportedOperationException("Read-only provider")
 
     private fun requirePath(uri: Uri): String {
         val path = uri.getQueryParameter("path")

@@ -357,3 +357,20 @@ exfat_sha256 = hashlib.sha256(exfat_container).hexdigest()
 print(f"Written {exfat_out} ({len(exfat_container)} bytes)")
 print(f"exFAT fixture SHA-256: {exfat_sha256}")
 assert exfat_sha256 == "cc1f6a4527a465c5c7e0e6f34775ef53c92921042e2f8999a06c4a2e0cd94648"
+
+# Keep nonzero backing bytes past ValidDataLength to detect information leaks.
+uninitialized_plaintext = bytearray(exfat_plaintext)
+entry_offset = 28 * 512
+struct.pack_into("<Q", uninitialized_plaintext, entry_offset + 32 + 8, 513)
+entry_set = [uninitialized_plaintext[entry_offset + i * 32:entry_offset + (i + 1) * 32]
+             for i in range(3)]
+struct.pack_into("<H", uninitialized_plaintext, entry_offset + 2,
+                 exfat_set_checksum(entry_set))
+uninitialized_container = build_container(bytes(uninitialized_plaintext),
+                                          bytes(range(128, 192)), bytes(range(192, 256)))
+uninitialized_out = Path(__file__).parent / "exfat_uninitialized_test.vc"
+uninitialized_out.write_bytes(uninitialized_container)
+print(f"Written {uninitialized_out} ({len(uninitialized_container)} bytes)")
+print(f"exFAT uninitialized fixture SHA-256: {hashlib.sha256(uninitialized_container).hexdigest()}")
+assert hashlib.sha256(uninitialized_container).hexdigest() == \
+    "d1032368889f76df5b9f308974d0880cb66c8ab74882a120ee83149c8fb8231c"

@@ -36,6 +36,6 @@ target_compile_options(
 target_compile_definitions(veracrypt-native PRIVATE _FORTIFY_SOURCE=2)
 
 if (VERACRYPT_ENABLE_SANITIZERS)
-    target_compile_options(veracrypt-native PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(veracrypt-native PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
     target_link_options(veracrypt-native PRIVATE -fsanitize=address,undefined)
 endif()

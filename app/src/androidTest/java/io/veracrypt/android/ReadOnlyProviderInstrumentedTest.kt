@@ -2,6 +2,7 @@ package io.veracrypt.android
 
 import android.os.ParcelFileDescriptor
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -99,6 +100,44 @@ class ReadOnlyProviderInstrumentedTest {
     }
 
     @Test
+    fun providersRejectInvalidModesBeforeOpeningStreams() {
+        // Direct calls also exercise malformed modes rejected by ContentResolver itself.
+        val viewer = ContainerViewerProvider()
+        val documents = VeraCryptDocumentsProvider()
+        val path = "/NESTED/hello-long-😀.txt"
+        val uri = ContainerViewerProvider.buildUri(path)
+        for (mode in listOf("", "w", "rw", "rwt", "r+", "rt", "ra", "read")) {
+            expectUnsupported { viewer.openFile(uri, mode).close() }
+            expectUnsupported { documents.openDocument(path, mode, null).close() }
+        }
+    }
+
+    @Test
+    fun providersRejectCancelledRequestsAndExpiredSessions() {
+        val viewer = ContainerViewerProvider()
+        val documents = VeraCryptDocumentsProvider()
+        val path = "/NESTED/hello-long-😀.txt"
+        val uri = ContainerViewerProvider.buildUri(path)
+        val signal = CancellationSignal().apply { cancel() }
+        expectCancelled { viewer.openFile(uri, "r", signal).close() }
+        expectCancelled { documents.openDocument(path, "r", signal).close() }
+        VeraCryptDocumentsProvider.unmount()
+        expectFileNotFound { viewer.openFile(uri, "r").close() }
+        expectFileNotFound { documents.openDocument(path, "r", null).close() }
+    }
+
+    @Test
+    fun viewerRejectsUnknownEntriesAndDirectories() {
+        mountAsset("fat32_test.vc")
+        val resolver = context.contentResolver
+        for (path in listOf("/missing.txt", "/NESTED")) {
+            val uri = ContainerViewerProvider.buildUri(path)
+            expectFileNotFound { resolver.query(uri, null, null, null, null)?.close() }
+            expectFileNotFound { resolver.openFileDescriptor(uri, "r")?.close() }
+        }
+    }
+
+    @Test
     fun cancellationAndUnmountTerminateActiveStreamAndExpireProviderState() {
         mountAsset("fat32_test.vc")
         val resolver = context.contentResolver
@@ -170,6 +209,24 @@ class ReadOnlyProviderInstrumentedTest {
             fail("Expected FileNotFoundException")
         } catch (_: FileNotFoundException) {
             // Expected fail-closed provider behavior.
+        }
+    }
+
+    private fun expectUnsupported(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected UnsupportedOperationException")
+        } catch (_: UnsupportedOperationException) {
+            // Invalid and write modes must fail before allocating a stream.
+        }
+    }
+
+    private fun expectCancelled(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected OperationCanceledException")
+        } catch (_: OperationCanceledException) {
+            // A request cancelled before opening must fail synchronously.
         }
     }
 

@@ -33,6 +33,10 @@ bool check(bool condition, const char* message) {
 }  // namespace
 
 int main() {
+    std::array<uint8_t, 32u> overflowEntry{};
+    overflowEntry[0] = 26u;
+    if (!check(vc::exfat_set_checksum_update(0xFFFFu, overflowEntry.data(), false) == 50u,
+               "exFAT checksum rotation overflow regression")) return 1;
     std::array<uint8_t, 512u> fat{};
     fat[0] = 0xEBu; fat[1] = 0x58u; fat[2] = 0x90u;
     write_le16(fat.data() + 11u, 512u);
@@ -121,5 +125,25 @@ int main() {
     fileSet[2] ^= 1u;
     if (!check(!vc::parse_exfat_file_entry_set(fileSet.data(), fileSet.size(), &fileFields),
                "bad exFAT entry-set checksum accepted")) return 1;
+    auto updateChecksum = [&fileSet]() {
+        uint16_t value = vc::exfat_set_checksum_update(0u, fileSet.data(), true);
+        value = vc::exfat_set_checksum_update(value, fileSet.data() + 32u, false);
+        value = vc::exfat_set_checksum_update(value, fileSet.data() + 64u, false);
+        write_le16(fileSet.data() + 2u, value);
+    };
+    write_le64(fileSet.data() + 40u, 513u);
+    updateChecksum();
+    if (!check(vc::parse_exfat_file_entry_set(fileSet.data(), fileSet.size(), &fileFields) &&
+                   fileFields.validDataLength == 513u && fileFields.dataLength == fiveGiB,
+               "partially initialized exFAT file rejected or length lost")) return 1;
+    write_le16(fileSet.data() + 4u, 0x10u);
+    updateChecksum();
+    if (!check(!vc::parse_exfat_file_entry_set(fileSet.data(), fileSet.size(), &fileFields),
+               "partially initialized exFAT directory accepted")) return 1;
+    write_le16(fileSet.data() + 4u, 0u);
+    write_le64(fileSet.data() + 40u, fiveGiB + 1u);
+    updateChecksum();
+    if (!check(!vc::parse_exfat_file_entry_set(fileSet.data(), fileSet.size(), &fileFields),
+               "exFAT initialized length larger than file accepted")) return 1;
     return 0;
 }

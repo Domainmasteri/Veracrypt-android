@@ -159,23 +159,24 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         mode: String,
         signal: CancellationSignal?
     ): ParcelFileDescriptor {
+        if (mode != "r") {
+            throw UnsupportedOperationException("Write is not supported")
+        }
+        signal?.throwIfCanceled()
         val session = mountedSessionOrNull()
         if (session == null) {
-            throw IllegalStateException("No VeraCrypt container is currently mounted")
+            throw java.io.FileNotFoundException("No VeraCrypt container is currently mounted")
         }
 
-        // Use the cached file size when available so we can terminate the loop exactly.
+        // Resolve metadata from the same session used for the stream.
         val normalizedId = normalizeDocumentId(documentId)
         val entry = lookupEntry(session, normalizedId)
             ?: throw java.io.FileNotFoundException("Unknown document")
         if (entry.isDirectory) {
-            throw UnsupportedOperationException("Directories cannot be opened as files")
+            throw java.io.FileNotFoundException("Directories cannot be opened as files")
         }
         val fileSize = entry.sizeBytes
 
-        if (!mode.startsWith("r") || mode.contains("w") || mode.contains("+")) {
-            throw UnsupportedOperationException("Write is not supported")
-        }
         val pipes = ParcelFileDescriptor.createReliablePipe()
         val readEnd   = pipes[0]
         val writeEnd  = pipes[1]
@@ -198,12 +199,13 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
 
                         val chunk = session.read(normalizedId, offset, toRead)
                             ?: throw java.io.IOException("Container read failed")
-                        if (chunk.isEmpty()) break
+                        if (chunk.size != toRead) {
+                            throw java.io.IOException("Incomplete container read")
+                        }
 
                         out.write(chunk)
                         offset += chunk.size
 
-                        if (chunk.size < toRead) break // native signalled EOF
                     }
                     out.flush()
                     writeEnd.close()
@@ -215,6 +217,7 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
                 Log.w(TAG, "Document stream ended with an error")
             } finally {
                 activeStreams.remove(streamId)
+                signal?.setOnCancelListener(null)
                 sessionCancellation.close()
             }
         }
