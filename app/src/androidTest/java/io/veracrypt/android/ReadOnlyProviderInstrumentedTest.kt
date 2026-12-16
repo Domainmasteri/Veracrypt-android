@@ -241,6 +241,34 @@ class ReadOnlyProviderInstrumentedTest {
         expectFileNotFound { resolver.openFileDescriptor(newViewer, "r")?.close() }
     }
 
+    @Test
+    fun explicitLockOnlyClosesTheIntendedSession() {
+        mountAsset("fat32_test.vc")
+        val first = requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull())
+        mountAsset("fat32_test.vc")
+        val second = requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull())
+        VeraCryptDocumentsProvider.unmount(first)
+        assertTrue(second === VeraCryptDocumentsProvider.mountedSessionOrNull())
+        assertFalse(first.isOpen)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val lock = activity.findViewById<android.view.View>(R.id.btn_lock_container)
+                assertTrue(lock.isEnabled)
+                lock.performClick()
+            }
+            repeat(100) {
+                var done = false
+                scenario.onActivity { activity ->
+                    done = !VeraCryptDocumentsProvider.isMounted() &&
+                        activity.findViewById<android.view.View>(R.id.btn_open_container).isEnabled
+                }
+                if (done) return
+                SystemClock.sleep(25L)
+            }
+            fail("Lock did not detach the mounted session")
+        }
+    }
+
     private fun safId(path: String): String =
         requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull()).accessId + ":" + path
 

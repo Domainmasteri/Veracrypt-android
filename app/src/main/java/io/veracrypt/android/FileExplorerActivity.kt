@@ -48,11 +48,9 @@ class FileExplorerActivity : AppCompatActivity() {
 
     private val exportFolderLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) {
-                val path = pendingExportFolderPath ?: return@registerForActivityResult
-                pendingExportFolderPath = null
-                exportFolderToUri(path, uri)
-            }
+            val path = pendingExportFolderPath
+            pendingExportFolderPath = null
+            if (uri != null && path != null) exportFolderToUri(path, uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +91,7 @@ class FileExplorerActivity : AppCompatActivity() {
             return
         }
         explorerSession = session
+        pendingExportFolderPath = savedInstanceState?.getString(KEY_PENDING_EXPORT_PATH)
         loadPath(savedInstanceState?.getString(KEY_CURRENT_PATH) ?: "/")
     }
 
@@ -103,9 +102,9 @@ class FileExplorerActivity : AppCompatActivity() {
         pendingExportFolderPath?.let { outState.putString(KEY_PENDING_EXPORT_PATH, it) }
     }
 
-    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
-        super.onRestoreInstanceState(savedInstanceState)
-        pendingExportFolderPath = savedInstanceState.getString(KEY_PENDING_EXPORT_PATH)
+    override fun onResume() {
+        super.onResume()
+        if (activeExplorerSession() == null) finish()
     }
 
     override fun onDestroy() {

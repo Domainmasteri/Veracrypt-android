@@ -128,7 +128,12 @@ object ContainerSessionManager {
 
     fun currentOrNull(): ContainerSession? = active.get()?.takeIf { it.isOpen }
 
-    fun unmount() {
-        active.getAndSet(null)?.close()
+    /** Detach only the expected session when the caller provides one. */
+    fun unmount(expectedSession: ContainerSession? = null) {
+        if (expectedSession == null) {
+            active.getAndSet(null)?.close()
+        } else if (active.compareAndSet(expectedSession, null)) {
+            expectedSession.close()
+        }
     }
 }

@@ -26,10 +26,32 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="32dp"
         android:text="@string/btn_open_container"
-        app:layout_constraintBottom_toTopOf="@+id/tv_status"
+        app:layout_constraintBottom_toTopOf="@+id/btn_browse_container"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/tv_title" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_browse_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:text="@string/btn_browse_container"
+        app:layout_constraintBottom_toTopOf="@+id/btn_lock_container"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/btn_open_container" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_lock_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:enabled="false"
+        android:text="@string/btn_lock_container"
+        app:layout_constraintBottom_toTopOf="@+id/tv_status"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/btn_browse_container" />
 
     <TextView
         android:id="@+id/tv_status"
@@ -42,6 +64,6 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/btn_open_container" />
+        app:layout_constraintTop_toBottomOf="@+id/btn_lock_container" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

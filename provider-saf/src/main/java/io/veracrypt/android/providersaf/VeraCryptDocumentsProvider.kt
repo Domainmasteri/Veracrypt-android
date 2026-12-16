@@ -1,9 +1,11 @@
 package io.veracrypt.android.providersaf
 
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -12,8 +14,6 @@ import android.webkit.MimeTypeMap
 import io.veracrypt.android.coreapi.VolumeEntry
 import io.veracrypt.android.corenative.ContainerSession
 import io.veracrypt.android.corenative.ContainerSessionManager
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "VeraCryptDocsProvider"
 
@@ -59,18 +59,28 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         /** Synthetic document ID representing the root of the container file system. */
         private const val ROOT_DOCUMENT_ID = "/"
         private const val STREAM_CHUNK_SIZE = 64 * 1024
-        private data class ActiveStream(
-            val writeEnd: ParcelFileDescriptor,
-            val thread: Thread
-        )
-        private val activeStreams = ConcurrentHashMap<Long, ActiveStream>()
-        private val nextStreamId = AtomicLong(1L)
+        private const val AUTHORITY = "io.veracrypt.android.documents"
+
+        @Volatile
+        private var applicationContext: Context? = null
+
+        private fun notifyRootsChanged() {
+            runCatching {
+                applicationContext?.contentResolver?.notifyChange(
+                    DocumentsContract.buildRootsUri(AUTHORITY), null
+                )
+            }
+        }
 
         /**
          * Register a successfully opened native session with this provider.
          */
         fun mount(session: ContainerSession) {
-            ContainerSessionManager.activate(session)
+            try {
+                ContainerSessionManager.activate(session)
+            } finally {
+                notifyRootsChanged()
+            }
             Log.i(TAG, "Container session mounted")
         }
 
@@ -78,13 +88,13 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
          * Unregister and close the current container.
          * Safe to call even when no container is mounted.
          */
-        fun unmount() {
-            activeStreams.values.forEach { stream ->
-                runCatching { stream.writeEnd.closeWithError("Container unmounted") }
-                stream.thread.interrupt()
+        fun unmount(expectedSession: ContainerSession? = null) {
+            try {
+                // Streams are cancelled by their own session's close callback.
+                ContainerSessionManager.unmount(expectedSession)
+            } finally {
+                notifyRootsChanged()
             }
-            activeStreams.clear()
-            ContainerSessionManager.unmount()
             Log.i(TAG, "Container unmounted")
         }
 
@@ -96,6 +106,7 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
     }
 
     override fun onCreate(): Boolean {
+        applicationContext = context?.applicationContext
         Log.d(TAG, "VeraCryptDocumentsProvider created")
         return true
     }
@@ -181,7 +192,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         val readEnd   = pipes[0]
         val writeEnd  = pipes[1]
 
-        val streamId = nextStreamId.getAndIncrement()
         lateinit var thread: Thread
         lateinit var sessionCancellation: java.io.Closeable
         thread = Thread {
@@ -216,7 +226,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
             } catch (e: Exception) {
                 Log.w(TAG, "Document stream ended with an error")
             } finally {
-                activeStreams.remove(streamId)
                 signal?.setOnCancelListener(null)
                 sessionCancellation.close()
             }
@@ -227,7 +236,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
             runCatching { writeEnd.closeWithError("Container unmounted") }
             thread.interrupt()
         }
-        activeStreams[streamId] = ActiveStream(writeEnd, thread)
         signal?.setOnCancelListener {
             runCatching { writeEnd.closeWithError("Read cancelled") }
             thread.interrupt()
