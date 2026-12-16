@@ -32,6 +32,7 @@
     <string name="explorer_exporting_folder">Exporting folder…</string>
     <string name="explorer_export_folder_done">Exported: %1$d file(s)</string>
     <string name="explorer_export_folder_partial">Exported: %1$d file(s), %2$d failed</string>
+    <string name="export_cleanup_warning">Some incomplete plaintext files could not be removed from the selected destination.</string>
     <string name="file_meta_folder">Folder</string>
 
 </resources>

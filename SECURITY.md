@@ -57,6 +57,12 @@ The native layer owns a duplicated read-only descriptor per opaque session.
   permissions and URI grants remain mandatory. Document paths are normalized
   and resolved from the same captured session for every request.
 - Unmount cancels reliable-pipe streams before closing and wiping the session.
+  The main screen provides an explicit lock action. Cancellation is scoped to
+  the session being locked; it must not affect a replacement mount.
+- Stream/export buffers are cleared after writing. Folder exports stop on
+  session expiry or interruption, reject incomplete reads, and attempt to
+  remove newly created incomplete output files. This is best-effort cleanup,
+  not secure erasure; destination providers may retain plaintext.
 - Release native logging is disabled; passwords, keys and private paths must
   never be logged in any build.
 

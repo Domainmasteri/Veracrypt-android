@@ -209,12 +209,19 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
 
                         val chunk = session.read(normalizedId, offset, toRead)
                             ?: throw java.io.IOException("Container read failed")
-                        if (chunk.size != toRead) {
-                            throw java.io.IOException("Incomplete container read")
+                        try {
+                            if (chunk.size != toRead) {
+                                throw java.io.IOException("Incomplete container read")
+                            }
+                            if (signal?.isCanceled == true || Thread.currentThread().isInterrupted ||
+                                !session.isOpen) {
+                                throw java.io.InterruptedIOException("Read cancelled")
+                            }
+                            out.write(chunk)
+                            offset += chunk.size
+                        } finally {
+                            chunk.fill(0)
                         }
-
-                        out.write(chunk)
-                        offset += chunk.size
 
                     }
                     out.flush()

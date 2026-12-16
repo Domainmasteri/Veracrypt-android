@@ -19,6 +19,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -70,7 +71,8 @@ class ReadOnlyProviderInstrumentedTest {
         val unknownUri = DocumentsContract.buildDocumentUri(
             "io.veracrypt.android.documents", safId("/missing.txt")
         )
-        expectFileNotFound { resolver.query(unknownUri, null, null, null, null)?.close() }
+        // DocumentsProvider converts FileNotFoundException from query into null.
+        assertNull(resolver.query(unknownUri, null, null, null, null))
     }
 
     @Test
@@ -88,7 +90,7 @@ class ReadOnlyProviderInstrumentedTest {
         context.contentResolver.openInputStream(uri).use { input ->
             assertNotNull(input)
             val prefix = ByteArray(1024)
-            assertEquals(prefix.size, input!!.read(prefix))
+            java.io.DataInputStream(input!!).readFully(prefix)
             assertEquals(ByteArray(prefix.size) { index -> (index * 17 + 3).toByte() }.toList(),
                 prefix.toList())
         }
@@ -164,7 +166,7 @@ class ReadOnlyProviderInstrumentedTest {
             assertNotNull(cursor)
             assertEquals(0, cursor!!.count)
         }
-        expectFileNotFound { resolver.query(uri, null, null, null, null)?.close() }
+        assertNull(resolver.query(uri, null, null, null, null))
     }
 
     @Test
@@ -220,10 +222,22 @@ class ReadOnlyProviderInstrumentedTest {
         expectFileNotFound { provider.queryDocument(oldId, null).close() }
         expectFileNotFound { provider.queryChildDocuments(oldRoot, null, null).close() }
         expectFileNotFound { provider.openDocument(oldId, "r", null).close() }
-        expectFileNotFound { resolver.query(oldChildren, null, null, null, null)?.close() }
+        assertNull(resolver.query(oldChildren, null, null, null, null))
+        assertNull(resolver.query(oldDocument, null, null, null, null))
+        val oldTree = DocumentsContract.buildTreeDocumentUri(authority, oldRoot)
+        val mixedTree = DocumentsContract.buildDocumentUriUsingTree(oldTree, newId)
+        try {
+            resolver.openFileDescriptor(mixedTree, "r")?.close()
+            fail("Old tree grant accepted a replacement session document")
+        } catch (_: SecurityException) {
+            // The framework checks isChildDocument for tree URI access.
+        }
         expectFileNotFound { resolver.openFileDescriptor(oldDocument, "r")?.close() }
         expectFileNotFound { resolver.openFileDescriptor(oldViewer, "r")?.close() }
         expectFileNotFound { ContainerViewerProvider().getType(oldViewer) }
+        expectFileNotFound {
+            ContainerViewerProvider().query(oldViewer, null, null, null, null).close()
+        }
         expectFileNotFound { provider.openDocument(path, "r", null).close() }
         expectFileNotFound {
             ContainerViewerProvider().openFile(
@@ -273,16 +287,24 @@ class ReadOnlyProviderInstrumentedTest {
         requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull()).accessId + ":" + path
 
     private fun mountAsset(name: String) {
-        val temp = File(context.cacheDir, name)
-        context.assets.open(name).use { source ->
-            temp.outputStream().use { destination -> source.copyTo(destination) }
-        }
-        ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            val password = "test".toByteArray()
-            val result = ContainerSessionManager.open(pfd.fd, password)
-            password.fill(0)
-            if (result !is SessionOpenResult.Success) fail("Could not mount test fixture: $result")
-            VeraCryptDocumentsProvider.mount((result as SessionOpenResult.Success).session)
+        val temp = File.createTempFile("veracrypt-fixture-", ".vc", context.cacheDir)
+        try {
+            context.assets.open(name).use { source ->
+                temp.outputStream().use { destination -> source.copyTo(destination) }
+            }
+            ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                val password = "test".toByteArray()
+                val result = try {
+                    ContainerSessionManager.open(pfd.fd, password)
+                } finally {
+                    password.fill(0)
+                }
+                if (result !is SessionOpenResult.Success) fail("Could not mount test fixture: $result")
+                VeraCryptDocumentsProvider.mount((result as SessionOpenResult.Success).session)
+            }
+        } finally {
+            // The active native session owns a duplicate descriptor, not this filename.
+            temp.delete()
         }
     }
 

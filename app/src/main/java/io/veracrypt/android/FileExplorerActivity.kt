@@ -187,7 +187,7 @@ class FileExplorerActivity : AppCompatActivity() {
         Toast.makeText(this, getString(R.string.explorer_exporting_folder), Toast.LENGTH_SHORT).show()
 
         worker.execute {
-            val counts = IntArray(2) // [0] = exported, [1] = failed
+            val counts = IntArray(3) // exported, failed, incomplete plaintext cleanup failures
             try {
                 val rootDocId = DocumentsContract.getTreeDocumentId(destTreeUri)
                 val rootDestUri = DocumentsContract.buildDocumentUriUsingTree(destTreeUri, rootDocId)
@@ -200,12 +200,17 @@ class FileExplorerActivity : AppCompatActivity() {
                     } else {
                         getString(R.string.explorer_export_folder_partial, counts[0], counts[1])
                     }
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    val summary = if (counts[2] == 0) msg else
+                        msg + "\n" + getString(R.string.export_cleanup_warning)
+                    Toast.makeText(this, summary, Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     binding.progress.visibility = View.GONE
-                    Toast.makeText(this, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
+                    val message = (e.message ?: "Export failed") +
+                        (if (counts[2] == 0) "" else "\n" + getString(R.string.export_cleanup_warning))
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -219,10 +224,14 @@ class FileExplorerActivity : AppCompatActivity() {
         session: ContainerSession,
         containerPath: String,
         destDirUri: Uri,
-        counts: IntArray
+        counts: IntArray,
+        depth: Int = 0
     ) {
+        if (depth > 64) throw IOException("Directory nesting limit exceeded")
+        checkExportActive(session)
         val entries = session.list(containerPath) ?: throw IOException("Could not list container directory")
         for (entry in entries) {
+            checkExportActive(session)
             if (entry.isDirectory) {
                 val subDirUri = try {
                     DocumentsContract.createDocument(
@@ -238,8 +247,9 @@ class FileExplorerActivity : AppCompatActivity() {
                     counts[1]++
                     continue
                 }
-                exportContainerDirectory(session, entry.path, subDirUri, counts)
+                exportContainerDirectory(session, entry.path, subDirUri, counts, depth + 1)
             } else {
+                var createdFile: Uri? = null
                 try {
                     val mime = resolveMime(entry.path)
                     val fileUri = DocumentsContract.createDocument(
@@ -249,15 +259,18 @@ class FileExplorerActivity : AppCompatActivity() {
                         entry.name
                     ) ?: throw IOException("Could not create document for ${entry.name}")
 
+                    createdFile = fileUri
                     contentResolver.openOutputStream(fileUri)?.use { output ->
                         val chunkSize = 4 * 1024 * 1024 // native cap is 4 MiB
                         var offset = 0L
                         while (offset < entry.sizeBytes) {
+                            checkExportActive(session)
                             val toRead = (entry.sizeBytes - offset).coerceAtMost(chunkSize.toLong()).toInt()
                             val chunk = session.read(entry.path, offset, toRead)
                                 ?: throw IOException("nativeReadFile returned null for ${entry.path}")
                             try {
                                 if (chunk.size != toRead) throw IOException("Incomplete container read")
+                                checkExportActive(session)
                                 output.write(chunk)
                                 offset += chunk.size
                             } finally {
@@ -266,12 +279,28 @@ class FileExplorerActivity : AppCompatActivity() {
                         }
                     } ?: throw IOException("Could not open output stream for ${entry.name}")
                     counts[0]++
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     counts[1]++
+                    createdFile?.let { uri ->
+                        if (!runCatching {
+                            DocumentsContract.deleteDocument(contentResolver, uri)
+                        }.getOrDefault(false)) counts[2]++
+                    }
+                    if (error is InterruptedException || Thread.currentThread().isInterrupted ||
+                        activeExplorerSession() !== session) {
+                        throw java.io.InterruptedIOException("Export cancelled; previously exported files remain in the destination")
+                    }
                 }
             }
         }
     }
+
+    private fun checkExportActive(session: ContainerSession) {
+        if (Thread.currentThread().isInterrupted || activeExplorerSession() !== session) {
+            throw java.io.InterruptedIOException("Export cancelled; previously exported files remain in the destination")
+        }
+    }
+
     private fun openFile(entry: VolumeEntry) {
         val mime = resolveMime(entry.path)
         val isSupported = mime == "application/pdf" || mime.startsWith("image/") || mime.startsWith("text/")
