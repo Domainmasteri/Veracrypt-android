@@ -1,19 +1,20 @@
 package io.veracrypt.android.providersaf
 
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.util.Log
 import android.webkit.MimeTypeMap
+import io.veracrypt.android.coreapi.MountPaths
 import io.veracrypt.android.coreapi.VolumeEntry
 import io.veracrypt.android.corenative.ContainerSession
 import io.veracrypt.android.corenative.ContainerSessionManager
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "VeraCryptDocsProvider"
 
@@ -59,18 +60,28 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         /** Synthetic document ID representing the root of the container file system. */
         private const val ROOT_DOCUMENT_ID = "/"
         private const val STREAM_CHUNK_SIZE = 64 * 1024
-        private data class ActiveStream(
-            val writeEnd: ParcelFileDescriptor,
-            val thread: Thread
-        )
-        private val activeStreams = ConcurrentHashMap<Long, ActiveStream>()
-        private val nextStreamId = AtomicLong(1L)
+        private const val AUTHORITY = "io.veracrypt.android.documents"
+
+        @Volatile
+        private var applicationContext: Context? = null
+
+        private fun notifyRootsChanged() {
+            runCatching {
+                applicationContext?.contentResolver?.notifyChange(
+                    DocumentsContract.buildRootsUri(AUTHORITY), null
+                )
+            }
+        }
 
         /**
          * Register a successfully opened native session with this provider.
          */
         fun mount(session: ContainerSession) {
-            ContainerSessionManager.activate(session)
+            try {
+                ContainerSessionManager.activate(session)
+            } finally {
+                notifyRootsChanged()
+            }
             Log.i(TAG, "Container session mounted")
         }
 
@@ -78,13 +89,13 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
          * Unregister and close the current container.
          * Safe to call even when no container is mounted.
          */
-        fun unmount() {
-            activeStreams.values.forEach { stream ->
-                runCatching { stream.writeEnd.closeWithError("Container unmounted") }
-                stream.thread.interrupt()
+        fun unmount(expectedSession: ContainerSession? = null) {
+            try {
+                // Streams are cancelled by their own session's close callback.
+                ContainerSessionManager.unmount(expectedSession)
+            } finally {
+                notifyRootsChanged()
             }
-            activeStreams.clear()
-            ContainerSessionManager.unmount()
             Log.i(TAG, "Container unmounted")
         }
 
@@ -96,19 +107,20 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
     }
 
     override fun onCreate(): Boolean {
+        applicationContext = context?.applicationContext
         Log.d(TAG, "VeraCryptDocumentsProvider created")
         return true
     }
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val result = MatrixCursor(projection ?: DEFAULT_ROOT_PROJECTION)
-        if (!isMounted()) return result
+        val session = mountedSessionOrNull() ?: return result
 
         result.newRow().apply {
-            add(Root.COLUMN_ROOT_ID,      "veracrypt-root")
+            add(Root.COLUMN_ROOT_ID,      session.accessId)
             add(Root.COLUMN_FLAGS,        Root.FLAG_SUPPORTS_IS_CHILD)
             add(Root.COLUMN_TITLE,        "VeraCrypt Container")
-            add(Root.COLUMN_DOCUMENT_ID,  ROOT_DOCUMENT_ID)
+            add(Root.COLUMN_DOCUMENT_ID,  documentId(session, ROOT_DOCUMENT_ID))
             add(Root.COLUMN_MIME_TYPES,   "*/*")
             add(Root.COLUMN_ICON,         android.R.drawable.ic_menu_more)
         }
@@ -118,15 +130,15 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val result = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
-        val normalizedId = normalizeDocumentId(documentId)
         val session = mountedSessionOrNull()
             ?: throw java.io.FileNotFoundException("The mounted container session has expired")
+        val normalizedId = resolveDocumentId(session, documentId)
         if (normalizedId == ROOT_DOCUMENT_ID) {
-            addDocumentRow(result, normalizedId)
+            addDocumentRow(result, session, normalizedId)
         } else {
             val entry = lookupEntry(session, normalizedId)
                 ?: throw java.io.FileNotFoundException("Unknown document")
-            addEntryRow(result, entry)
+            addEntryRow(result, session, entry)
         }
         return result
     }
@@ -139,7 +151,7 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         val result = MatrixCursor(projection ?: DEFAULT_DOCUMENT_PROJECTION)
         val session = mountedSessionOrNull()
             ?: throw java.io.FileNotFoundException("The mounted container session has expired")
-        val normalizedParent = normalizeDocumentId(parentDocumentId)
+        val normalizedParent = resolveDocumentId(session, parentDocumentId)
         if (normalizedParent != ROOT_DOCUMENT_ID) {
             val parent = lookupEntry(session, normalizedParent)
                 ?: throw java.io.FileNotFoundException("Unknown parent document")
@@ -148,7 +160,7 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         val entries = runCatching { session.list(normalizedParent) }.getOrNull()
             ?: throw java.io.FileNotFoundException("Directory could not be read")
         for (entry in entries) {
-            addEntryRow(result, entry)
+            addEntryRow(result, session, entry)
         }
 
         return result
@@ -169,7 +181,7 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         }
 
         // Resolve metadata from the same session used for the stream.
-        val normalizedId = normalizeDocumentId(documentId)
+        val normalizedId = resolveDocumentId(session, documentId)
         val entry = lookupEntry(session, normalizedId)
             ?: throw java.io.FileNotFoundException("Unknown document")
         if (entry.isDirectory) {
@@ -181,7 +193,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
         val readEnd   = pipes[0]
         val writeEnd  = pipes[1]
 
-        val streamId = nextStreamId.getAndIncrement()
         lateinit var thread: Thread
         lateinit var sessionCancellation: java.io.Closeable
         thread = Thread {
@@ -199,12 +210,19 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
 
                         val chunk = session.read(normalizedId, offset, toRead)
                             ?: throw java.io.IOException("Container read failed")
-                        if (chunk.size != toRead) {
-                            throw java.io.IOException("Incomplete container read")
+                        try {
+                            if (chunk.size != toRead) {
+                                throw java.io.IOException("Incomplete container read")
+                            }
+                            if (signal?.isCanceled == true || Thread.currentThread().isInterrupted ||
+                                !session.isOpen) {
+                                throw java.io.InterruptedIOException("Read cancelled")
+                            }
+                            out.write(chunk)
+                            offset += chunk.size
+                        } finally {
+                            chunk.fill(0)
                         }
-
-                        out.write(chunk)
-                        offset += chunk.size
 
                     }
                     out.flush()
@@ -216,7 +234,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
             } catch (e: Exception) {
                 Log.w(TAG, "Document stream ended with an error")
             } finally {
-                activeStreams.remove(streamId)
                 signal?.setOnCancelListener(null)
                 sessionCancellation.close()
             }
@@ -227,7 +244,6 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
             runCatching { writeEnd.closeWithError("Container unmounted") }
             thread.interrupt()
         }
-        activeStreams[streamId] = ActiveStream(writeEnd, thread)
         signal?.setOnCancelListener {
             runCatching { writeEnd.closeWithError("Read cancelled") }
             thread.interrupt()
@@ -242,9 +258,9 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
     // -------------------------------------------------------------------------
 
     /** Add a row built from a cached [VolumeEntry]. */
-    private fun addEntryRow(cursor: MatrixCursor, entry: VolumeEntry) {
+    private fun addEntryRow(cursor: MatrixCursor, session: ContainerSession, entry: VolumeEntry) {
         cursor.newRow().apply {
-            add(Document.COLUMN_DOCUMENT_ID,   entry.path)
+            add(Document.COLUMN_DOCUMENT_ID,   documentId(session, entry.path))
             add(Document.COLUMN_MIME_TYPE,
                 if (entry.isDirectory) Document.MIME_TYPE_DIR else mimeTypeFor(entry.name))
             add(Document.COLUMN_DISPLAY_NAME,  entry.name)
@@ -259,14 +275,14 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
     }
 
     /** Fallback row for documents not yet in the cache (e.g. the root itself). */
-    private fun addDocumentRow(cursor: MatrixCursor, documentId: String) {
-        val isRoot = documentId == ROOT_DOCUMENT_ID
+    private fun addDocumentRow(cursor: MatrixCursor, session: ContainerSession, path: String) {
+        val isRoot = path == ROOT_DOCUMENT_ID
         cursor.newRow().apply {
-            add(Document.COLUMN_DOCUMENT_ID,  documentId)
+            add(Document.COLUMN_DOCUMENT_ID,  documentId(session, path))
             add(Document.COLUMN_MIME_TYPE,
                 if (isRoot) Document.MIME_TYPE_DIR else MIME_TYPE_VERACRYPT)
             add(Document.COLUMN_DISPLAY_NAME,
-                if (isRoot) "VeraCrypt Container" else documentId.substringAfterLast('/'))
+                if (isRoot) "VeraCrypt Container" else path.substringAfterLast('/'))
             add(Document.COLUMN_LAST_MODIFIED, null)
             add(Document.COLUMN_FLAGS,         0)
             add(Document.COLUMN_SIZE,          null)
@@ -280,17 +296,22 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
             ?.firstOrNull { it.path == documentId }
     }
 
-    private fun normalizeDocumentId(documentId: String): String {
-        if (documentId == ROOT_DOCUMENT_ID) return documentId
-        if (!documentId.startsWith('/') || documentId.endsWith('/') ||
-            documentId.length > 4096) {
-            throw java.io.FileNotFoundException("Malformed document ID")
-        }
-        val parts = documentId.substring(1).split('/')
-        if (parts.any { it.isEmpty() || it == "." || it == ".." }) {
-            throw java.io.FileNotFoundException("Malformed document ID")
-        }
-        return "/" + parts.joinToString("/")
+    private fun documentId(session: ContainerSession, path: String): String =
+        MountPaths.documentId(session.accessId, path)
+
+    private fun resolveDocumentId(session: ContainerSession, documentId: String): String =
+        MountPaths.resolveDocumentId(session.accessId, documentId)
+            ?: throw java.io.FileNotFoundException("Expired or malformed document ID")
+
+    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
+        val session = mountedSessionOrNull() ?: return false
+        return runCatching {
+            val parent = resolveDocumentId(session, parentDocumentId)
+            val child = resolveDocumentId(session, documentId)
+            MountPaths.isStrictDescendant(parent, child) &&
+                (parent == ROOT_DOCUMENT_ID || lookupEntry(session, parent)?.isDirectory == true) &&
+                lookupEntry(session, child) != null
+        }.getOrDefault(false)
     }
 
     private fun mimeTypeFor(name: String): String {

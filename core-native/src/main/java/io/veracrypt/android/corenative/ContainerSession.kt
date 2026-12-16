@@ -29,6 +29,9 @@ sealed interface SessionOpenResult {
 class ContainerSession internal constructor(
     internal val handle: Long
 ) : Closeable {
+    /** Process-independent, non-reusable namespace for Android document and viewer IDs. */
+    val accessId: String = java.util.UUID.randomUUID().toString()
+
     private val closed = AtomicBoolean(false)
     private val gate = Any()
     private val cancellationCallbacks = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()
@@ -100,13 +103,19 @@ object ContainerSessionManager {
         return when {
             handle > 0L -> {
                 val session = ContainerSession(handle)
-                when (session.fileSystemType()) {
-                    NativeBridge.FS_FAT32, NativeBridge.FS_EXFAT ->
-                        SessionOpenResult.Success(session)
-                    else -> {
-                        session.close()
-                        SessionOpenResult.UnsupportedFileSystem
+                try {
+                    when (session.fileSystemType()) {
+                        NativeBridge.FS_FAT32, NativeBridge.FS_EXFAT ->
+                            SessionOpenResult.Success(session)
+                        else -> {
+                            session.close()
+                            SessionOpenResult.UnsupportedFileSystem
+                        }
                     }
+                } catch (_: Exception) {
+                    // A native handle already exists; never leak it when validation fails.
+                    runCatching { session.close() }
+                    SessionOpenResult.IoError
                 }
             }
             handle == NativeBridge.OPEN_WRONG_PASSWORD ->
@@ -125,7 +134,12 @@ object ContainerSessionManager {
 
     fun currentOrNull(): ContainerSession? = active.get()?.takeIf { it.isOpen }
 
-    fun unmount() {
-        active.getAndSet(null)?.close()
+    /** Detach only the expected session when the caller provides one. */
+    fun unmount(expectedSession: ContainerSession? = null) {
+        if (expectedSession == null) {
+            active.getAndSet(null)?.close()
+        } else if (active.compareAndSet(expectedSession, null)) {
+            expectedSession.close()
+        }
     }
 }

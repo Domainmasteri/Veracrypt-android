@@ -49,9 +49,20 @@ The native layer owns a duplicated read-only descriptor per opaque session.
 - FAT32 LFN and exFAT entry-set checksums and UTF-16 are validated.
 - exFAT boot regions, allocation bitmap metadata and upcase checksum are
   validated before data is exposed.
-- Document IDs are normalized and resolved from the active session for every
-  metadata or open request; cache contents are never authoritative.
+- Document IDs and viewer URI path segments include a fresh random namespace
+  for each opened session. Old IDs fail closed after replacement, unmount or
+  process restart; no path-only legacy identifiers are accepted. Viewer URI
+  grants identify an individual file in that namespace rather than a query
+  parameter. The namespace is not an authorization secret: Android provider
+  permissions and URI grants remain mandatory. Document paths are normalized
+  and resolved from the same captured session for every request.
 - Unmount cancels reliable-pipe streams before closing and wiping the session.
+  The main screen provides an explicit lock action. Cancellation is scoped to
+  the session being locked; it must not affect a replacement mount.
+- Stream/export buffers are cleared after writing. Folder exports stop on
+  session expiry or interruption, reject incomplete reads, and attempt to
+  remove newly created incomplete output files. This is best-effort cleanup,
+  not secure erasure; destination providers may retain plaintext.
 - Release native logging is disabled; passwords, keys and private paths must
   never be logged in any build.
 

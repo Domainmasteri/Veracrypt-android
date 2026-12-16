@@ -5,7 +5,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
+import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -32,6 +34,7 @@ private const val TAG = "MainActivity"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private var busy = false
 
     private val pickContainer = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -50,6 +53,49 @@ class MainActivity : AppCompatActivity() {
         binding.btnOpenContainer.setOnClickListener {
             pickContainer.launch(arrayOf("*/*"))
         }
+        binding.btnBrowseContainer.setOnClickListener {
+            if (VeraCryptDocumentsProvider.isMounted()) {
+                startActivity(Intent(this, FileExplorerActivity::class.java))
+            } else {
+                updateControls()
+            }
+        }
+        binding.btnLockContainer.setOnClickListener { lockContainer() }
+        if (VeraCryptDocumentsProvider.isMounted()) {
+            binding.tvStatus.text = getString(R.string.status_mounted)
+        }
+        updateControls()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateControls()
+    }
+
+    private fun updateControls() {
+        val mounted = VeraCryptDocumentsProvider.isMounted()
+        binding.btnOpenContainer.isEnabled = !busy && !mounted
+        binding.btnBrowseContainer.isEnabled = !busy && mounted
+        binding.btnLockContainer.isEnabled = !busy && mounted
+    }
+
+    private fun lockContainer() {
+        if (busy) return
+        val session = VeraCryptDocumentsProvider.mountedSessionOrNull() ?: return
+        busy = true
+        binding.tvStatus.text = getString(R.string.status_locking)
+        updateControls()
+        Thread {
+            val result = runCatching { VeraCryptDocumentsProvider.unmount(session) }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                busy = false
+                binding.tvStatus.text = getString(
+                    if (result.isSuccess) R.string.status_idle else R.string.status_error_io
+                )
+                updateControls()
+            }
+        }.start()
     }
 
     private fun onContainerSelected(uri: Uri) {
@@ -61,13 +107,22 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             hint = getString(R.string.password_hint)
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         AlertDialog.Builder(this)
             .setTitle(R.string.password_dialog_title)
             .setView(input)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                val password = encodePassword(input.text)
-                input.text.clear()
+                val password = try {
+                    encodePassword(input.text)
+                } catch (_: java.nio.charset.CharacterCodingException) {
+                    binding.tvStatus.text = getString(R.string.status_error_password_encoding)
+                    return@setPositiveButton
+                } finally {
+                    input.text.clear()
+                }
                 openContainerWithPassword(uri, password)
             }
             .setNegativeButton(android.R.string.cancel, null)
@@ -76,8 +131,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openContainerWithPassword(uri: Uri, password: ByteArray) {
+        if (busy || VeraCryptDocumentsProvider.isMounted()) {
+            password.fill(0)
+            updateControls()
+            return
+        }
+        busy = true
         binding.tvStatus.text = getString(R.string.status_opening)
-        binding.btnOpenContainer.isEnabled = false
+        updateControls()
 
         Thread {
             val openResult = try {
@@ -94,7 +155,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             runOnUiThread {
-                binding.btnOpenContainer.isEnabled = true
+                if (isDestroyed || isFinishing || VeraCryptDocumentsProvider.isMounted()) {
+                    if (openResult is SessionOpenResult.Success) {
+                        Thread { openResult.session.close() }.start()
+                    }
+                    if (!isDestroyed && !isFinishing) {
+                        busy = false
+                        updateControls()
+                    }
+                    return@runOnUiThread
+                }
+                busy = false
 
                 when (openResult) {
                     is SessionOpenResult.Success -> {
@@ -115,6 +186,7 @@ class MainActivity : AppCompatActivity() {
                     SessionOpenResult.IoError ->
                         binding.tvStatus.text = getString(R.string.status_error_io)
                 }
+                updateControls()
             }
         }.start()
     }

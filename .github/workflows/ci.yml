@@ -7,6 +7,7 @@ on:
     branches: [ "main" ]
   schedule:
     - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -139,14 +140,9 @@ jobs:
   release-apk:
     name: Build signed release APK
     runs-on: ubuntu-latest
-    if: github.event_name == 'push'
-
-    env:
-      VERACRYPT_KEYSTORE_BASE64: ${{ secrets.VERACRYPT_KEYSTORE_BASE64 }}
-      VERACRYPT_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
-      VERACRYPT_KEYSTORE_PASSWORD: ${{ secrets.VERACRYPT_KEYSTORE_PASSWORD }}
-      VERACRYPT_KEY_ALIAS: ${{ secrets.VERACRYPT_KEY_ALIAS }}
-      VERACRYPT_KEY_PASSWORD: ${{ secrets.VERACRYPT_KEY_PASSWORD }}
+    # Production signing must be explicit, on main, after the read-only checks.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [security, build, instrumented-tests]
 
     steps:
       - name: Checkout
@@ -166,7 +162,13 @@ jobs:
         run: chmod +x gradlew
 
       - name: Decode keystore from GitHub Secrets
+        env:
+          VERACRYPT_KEYSTORE_BASE64: ${{ secrets.VERACRYPT_KEYSTORE_BASE64 }}
+          VERACRYPT_KEYSTORE_PASSWORD: ${{ secrets.VERACRYPT_KEYSTORE_PASSWORD }}
+          VERACRYPT_KEY_ALIAS: ${{ secrets.VERACRYPT_KEY_ALIAS }}
+          VERACRYPT_KEY_PASSWORD: ${{ secrets.VERACRYPT_KEY_PASSWORD }}
         run: |
+          umask 077
           if [ -z "$VERACRYPT_KEYSTORE_BASE64" ] || [ -z "$VERACRYPT_KEY_ALIAS" ] || [ -z "$VERACRYPT_KEY_PASSWORD" ] || [ -z "$VERACRYPT_KEYSTORE_PASSWORD" ]; then
             echo "Required VeraCrypt release-signing secrets are missing."
             exit 1
@@ -174,7 +176,16 @@ jobs:
           printf '%s' "$VERACRYPT_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
 
       - name: Build release APK
+        env:
+          VERACRYPT_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          VERACRYPT_KEYSTORE_PASSWORD: ${{ secrets.VERACRYPT_KEYSTORE_PASSWORD }}
+          VERACRYPT_KEY_ALIAS: ${{ secrets.VERACRYPT_KEY_ALIAS }}
+          VERACRYPT_KEY_PASSWORD: ${{ secrets.VERACRYPT_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Remove release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
 
       - name: Verify release signature
         run: |

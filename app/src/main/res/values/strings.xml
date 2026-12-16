@@ -1,12 +1,16 @@
 <resources>
     <string name="app_name">VeraCrypt Android</string>
     <string name="btn_open_container">Open Container…</string>
-    <string name="status_idle">No container selected.</string>
+    <string name="btn_browse_container">Browse unlocked container</string>
+    <string name="btn_lock_container">Lock container</string>
+    <string name="status_idle">No container unlocked.</string>
+    <string name="status_locking">Locking container…</string>
+    <string name="status_error_password_encoding">The password contains invalid text.</string>
     <string name="status_selected">Selected: %1$s</string>
     <string name="password_dialog_title">Enter password</string>
     <string name="password_hint">Password</string>
     <string name="status_opening">Opening container…</string>
-    <string name="status_mounted">Container mounted – open the file manager to browse files.</string>
+    <string name="status_mounted">Container unlocked. Browse its files or lock it when finished.</string>
     <string name="status_wrong_password">Wrong password.</string>
     <string name="status_corrupt_header">The container header is damaged.</string>
     <string name="status_unsupported_header">This container type is not supported.</string>
@@ -28,6 +32,7 @@
     <string name="explorer_exporting_folder">Exporting folder…</string>
     <string name="explorer_export_folder_done">Exported: %1$d file(s)</string>
     <string name="explorer_export_folder_partial">Exported: %1$d file(s), %2$d failed</string>
+    <string name="export_cleanup_warning">Some incomplete plaintext files could not be removed from the selected destination.</string>
     <string name="file_meta_folder">Folder</string>
 
 </resources>

@@ -26,6 +26,19 @@ and security limitations.
 | `:core-native` | Native header, crypto and read-only filesystem engine |
 | `:provider-saf` | Read-only SAF provider |
 
+## Trying the read-only prototype
+
+1. Build/install the debug APK on a test device.
+2. Select a supported VeraCrypt container, enter its password and browse the contents.
+3. Preview or explicitly export a file/folder only if its plaintext may leave the
+   container. External apps and destination providers may retain it.
+4. Return to the main screen and select **Lock container** when finished.
+   Locking invalidates access to the mounted session; it does not erase any
+   plaintext already copied or received by another app.
+
+Use public synthetic fixtures for demos, not personal encrypted volumes.
+The supported scope and independent-review requirements remain unchanged.
+
 ## Local build
 
 Requirements:

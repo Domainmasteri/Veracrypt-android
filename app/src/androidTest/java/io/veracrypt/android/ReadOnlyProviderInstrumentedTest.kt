@@ -1,5 +1,6 @@
 package io.veracrypt.android
 
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -18,6 +19,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -39,7 +41,7 @@ class ReadOnlyProviderInstrumentedTest {
         mountAsset("fat32_test.vc")
         val resolver = context.contentResolver
         val rootChildren = DocumentsContract.buildChildDocumentsUri(
-            "io.veracrypt.android.documents", "/"
+            "io.veracrypt.android.documents", safId("/")
         )
         resolver.query(rootChildren, null, null, null, null).use { cursor ->
             assertNotNull(cursor)
@@ -47,7 +49,7 @@ class ReadOnlyProviderInstrumentedTest {
         }
 
         val nestedChildren = DocumentsContract.buildChildDocumentsUri(
-            "io.veracrypt.android.documents", "/NESTED"
+            "io.veracrypt.android.documents", safId("/NESTED")
         )
         resolver.query(nestedChildren, null, null, null, null).use { cursor ->
             assertNotNull(cursor)
@@ -55,7 +57,7 @@ class ReadOnlyProviderInstrumentedTest {
         }
 
         val fileUri = DocumentsContract.buildDocumentUri(
-            "io.veracrypt.android.documents", "/NESTED/hello-long-😀.txt"
+            "io.veracrypt.android.documents", safId("/NESTED/hello-long-😀.txt")
         )
         resolver.openInputStream(fileUri).use { input ->
             assertNotNull(input)
@@ -63,13 +65,14 @@ class ReadOnlyProviderInstrumentedTest {
         }
 
         val directoryUri = DocumentsContract.buildDocumentUri(
-            "io.veracrypt.android.documents", "/NESTED"
+            "io.veracrypt.android.documents", safId("/NESTED")
         )
         expectFileNotFound { resolver.openFileDescriptor(directoryUri, "r")?.close() }
         val unknownUri = DocumentsContract.buildDocumentUri(
-            "io.veracrypt.android.documents", "/missing.txt"
+            "io.veracrypt.android.documents", safId("/missing.txt")
         )
-        expectFileNotFound { resolver.query(unknownUri, null, null, null, null)?.close() }
+        // DocumentsProvider converts FileNotFoundException from query into null.
+        assertNull(resolver.query(unknownUri, null, null, null, null))
     }
 
     @Test
@@ -87,7 +90,7 @@ class ReadOnlyProviderInstrumentedTest {
         context.contentResolver.openInputStream(uri).use { input ->
             assertNotNull(input)
             val prefix = ByteArray(1024)
-            assertEquals(prefix.size, input!!.read(prefix))
+            java.io.DataInputStream(input!!).readFully(prefix)
             assertEquals(ByteArray(prefix.size) { index -> (index * 17 + 3).toByte() }.toList(),
                 prefix.toList())
         }
@@ -105,7 +108,7 @@ class ReadOnlyProviderInstrumentedTest {
         val viewer = ContainerViewerProvider()
         val documents = VeraCryptDocumentsProvider()
         val path = "/NESTED/hello-long-😀.txt"
-        val uri = ContainerViewerProvider.buildUri(path)
+        val uri = Uri.parse("content://io.veracrypt.android.viewer/invalid")
         for (mode in listOf("", "w", "rw", "rwt", "r+", "rt", "ra", "read")) {
             expectUnsupported { viewer.openFile(uri, mode).close() }
             expectUnsupported { documents.openDocument(path, mode, null).close() }
@@ -117,7 +120,7 @@ class ReadOnlyProviderInstrumentedTest {
         val viewer = ContainerViewerProvider()
         val documents = VeraCryptDocumentsProvider()
         val path = "/NESTED/hello-long-😀.txt"
-        val uri = ContainerViewerProvider.buildUri(path)
+        val uri = Uri.parse("content://io.veracrypt.android.viewer/invalid")
         val signal = CancellationSignal().apply { cancel() }
         expectCancelled { viewer.openFile(uri, "r", signal).close() }
         expectCancelled { documents.openDocument(path, "r", signal).close() }
@@ -142,7 +145,7 @@ class ReadOnlyProviderInstrumentedTest {
         mountAsset("fat32_test.vc")
         val resolver = context.contentResolver
         val uri = DocumentsContract.buildDocumentUri(
-            "io.veracrypt.android.documents", "/NESTED/hello-long-😀.txt"
+            "io.veracrypt.android.documents", safId("/NESTED/hello-long-😀.txt")
         )
         val cancellation = CancellationSignal()
         val descriptor = requireNotNull(resolver.openFileDescriptor(uri, "r", cancellation))
@@ -163,7 +166,7 @@ class ReadOnlyProviderInstrumentedTest {
             assertNotNull(cursor)
             assertEquals(0, cursor!!.count)
         }
-        expectFileNotFound { resolver.query(uri, null, null, null, null)?.close() }
+        assertNull(resolver.query(uri, null, null, null, null))
     }
 
     @Test
@@ -189,17 +192,119 @@ class ReadOnlyProviderInstrumentedTest {
         }
     }
 
-    private fun mountAsset(name: String) {
-        val temp = File(context.cacheDir, name)
-        context.assets.open(name).use { source ->
-            temp.outputStream().use { destination -> source.copyTo(destination) }
+    @Test
+    fun oldDocumentAndViewerIdsCannotReadReplacementMount() {
+        mountAsset("fat32_test.vc")
+        val resolver = context.contentResolver
+        val authority = "io.veracrypt.android.documents"
+        val path = "/NESTED/hello-long-😀.txt"
+        val oldRoot = safId("/")
+        val oldId = safId(path)
+        val oldDocument = DocumentsContract.buildDocumentUri(authority, oldId)
+        val oldChildren = DocumentsContract.buildChildDocumentsUri(authority, oldRoot)
+        val oldViewer = ContainerViewerProvider.buildUri(path)
+        val provider = VeraCryptDocumentsProvider()
+        assertTrue(provider.isChildDocument(oldRoot, oldId))
+        resolver.openInputStream(oldDocument).use { assertNotNull(it) }
+
+        // Replace the mount directly with another instance of the same fixture.
+        // Identical paths must not let an old grant resolve into the new session.
+        mountAsset("fat32_test.vc")
+        val newId = safId(path)
+        val newRoot = safId("/")
+        val newDocument = DocumentsContract.buildDocumentUri(authority, newId)
+        val newViewer = ContainerViewerProvider.buildUri(path)
+        assertTrue(oldId != newId)
+        assertTrue(oldViewer != newViewer)
+        assertFalse(provider.isChildDocument(oldRoot, newId))
+        assertFalse(provider.isChildDocument(newRoot, oldId))
+        assertFalse(provider.isChildDocument(oldRoot, oldId))
+        expectFileNotFound { provider.queryDocument(oldId, null).close() }
+        expectFileNotFound { provider.queryChildDocuments(oldRoot, null, null).close() }
+        expectFileNotFound { provider.openDocument(oldId, "r", null).close() }
+        assertNull(resolver.query(oldChildren, null, null, null, null))
+        assertNull(resolver.query(oldDocument, null, null, null, null))
+        val oldTree = DocumentsContract.buildTreeDocumentUri(authority, oldRoot)
+        val mixedTree = DocumentsContract.buildDocumentUriUsingTree(oldTree, newId)
+        try {
+            resolver.openFileDescriptor(mixedTree, "r")?.close()
+            fail("Old tree grant accepted a replacement session document")
+        } catch (_: SecurityException) {
+            // The framework checks isChildDocument for tree URI access.
         }
-        ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            val password = "test".toByteArray()
-            val result = ContainerSessionManager.open(pfd.fd, password)
-            password.fill(0)
-            if (result !is SessionOpenResult.Success) fail("Could not mount test fixture: $result")
-            VeraCryptDocumentsProvider.mount((result as SessionOpenResult.Success).session)
+        expectFileNotFound { resolver.openFileDescriptor(oldDocument, "r")?.close() }
+        expectFileNotFound { resolver.openFileDescriptor(oldViewer, "r")?.close() }
+        expectFileNotFound { ContainerViewerProvider().getType(oldViewer) }
+        expectFileNotFound {
+            ContainerViewerProvider().query(oldViewer, null, null, null, null).close()
+        }
+        expectFileNotFound { provider.openDocument(path, "r", null).close() }
+        expectFileNotFound {
+            ContainerViewerProvider().openFile(
+                Uri.Builder().scheme("content").authority(ContainerViewerProvider.AUTHORITY)
+                    .appendPath("entry").appendQueryParameter("path", path).build(), "r"
+            ).close()
+        }
+        assertTrue(provider.isChildDocument(newRoot, newId))
+        resolver.openInputStream(newDocument).use { assertNotNull(it) }
+        resolver.openInputStream(newViewer).use { assertNotNull(it) }
+
+        VeraCryptDocumentsProvider.unmount()
+        mountAsset("fat32_test.vc")
+        expectFileNotFound { resolver.openFileDescriptor(newDocument, "r")?.close() }
+        expectFileNotFound { resolver.openFileDescriptor(newViewer, "r")?.close() }
+    }
+
+    @Test
+    fun explicitLockOnlyClosesTheIntendedSession() {
+        mountAsset("fat32_test.vc")
+        val first = requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull())
+        mountAsset("fat32_test.vc")
+        val second = requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull())
+        VeraCryptDocumentsProvider.unmount(first)
+        assertTrue(second === VeraCryptDocumentsProvider.mountedSessionOrNull())
+        assertFalse(first.isOpen)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val lock = activity.findViewById<android.view.View>(R.id.btn_lock_container)
+                assertTrue(lock.isEnabled)
+                lock.performClick()
+            }
+            repeat(100) {
+                var done = false
+                scenario.onActivity { activity ->
+                    done = !VeraCryptDocumentsProvider.isMounted() &&
+                        activity.findViewById<android.view.View>(R.id.btn_open_container).isEnabled
+                }
+                if (done) return
+                SystemClock.sleep(25L)
+            }
+            fail("Lock did not detach the mounted session")
+        }
+    }
+
+    private fun safId(path: String): String =
+        requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull()).accessId + ":" + path
+
+    private fun mountAsset(name: String) {
+        val temp = File.createTempFile("veracrypt-fixture-", ".vc", context.cacheDir)
+        try {
+            context.assets.open(name).use { source ->
+                temp.outputStream().use { destination -> source.copyTo(destination) }
+            }
+            ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                val password = "test".toByteArray()
+                val result = try {
+                    ContainerSessionManager.open(pfd.fd, password)
+                } finally {
+                    password.fill(0)
+                }
+                if (result !is SessionOpenResult.Success) fail("Could not mount test fixture: $result")
+                VeraCryptDocumentsProvider.mount((result as SessionOpenResult.Success).session)
+            }
+        } finally {
+            // The active native session owns a duplicate descriptor, not this filename.
+            temp.delete()
         }
     }
 
