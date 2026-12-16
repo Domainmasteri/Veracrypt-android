@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import io.veracrypt.android.coreapi.MountPaths
 import io.veracrypt.android.providersaf.VeraCryptDocumentsProvider
 import java.io.FileNotFoundException
 
@@ -190,8 +191,7 @@ class ContainerViewerProvider : ContentProvider() {
             throw FileNotFoundException("Expired or malformed viewer URI")
         }
         val path = segments[2]
-        if (!path.startsWith('/') || path.endsWith('/') || path.length > 4096 ||
-            path.substring(1).split('/').any { it.isEmpty() || it == "." || it == ".." }) {
+        if (!MountPaths.isCanonical(path, allowRoot = false)) {
             throw FileNotFoundException("Malformed container path")
         }
         // Reject noncanonical aliases, including alternate encodings.

@@ -11,6 +11,7 @@ import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.util.Log
 import android.webkit.MimeTypeMap
+import io.veracrypt.android.coreapi.MountPaths
 import io.veracrypt.android.coreapi.VolumeEntry
 import io.veracrypt.android.corenative.ContainerSession
 import io.veracrypt.android.corenative.ContainerSessionManager
@@ -296,39 +297,21 @@ class VeraCryptDocumentsProvider : DocumentsProvider() {
     }
 
     private fun documentId(session: ContainerSession, path: String): String =
-        session.accessId + ":" + path
+        MountPaths.documentId(session.accessId, path)
 
-    private fun resolveDocumentId(session: ContainerSession, documentId: String): String {
-        val prefix = session.accessId + ":"
-        if (!documentId.startsWith(prefix)) {
-            throw java.io.FileNotFoundException("Expired or unknown document ID")
-        }
-        return normalizeDocumentId(documentId.substring(prefix.length))
-    }
+    private fun resolveDocumentId(session: ContainerSession, documentId: String): String =
+        MountPaths.resolveDocumentId(session.accessId, documentId)
+            ?: throw java.io.FileNotFoundException("Expired or malformed document ID")
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
         val session = mountedSessionOrNull() ?: return false
         return runCatching {
             val parent = resolveDocumentId(session, parentDocumentId)
             val child = resolveDocumentId(session, documentId)
-            val prefix = if (parent == ROOT_DOCUMENT_ID) "/" else parent + "/"
-            child != parent && child.startsWith(prefix) &&
+            MountPaths.isStrictDescendant(parent, child) &&
                 (parent == ROOT_DOCUMENT_ID || lookupEntry(session, parent)?.isDirectory == true) &&
                 lookupEntry(session, child) != null
         }.getOrDefault(false)
-    }
-
-    private fun normalizeDocumentId(documentId: String): String {
-        if (documentId == ROOT_DOCUMENT_ID) return documentId
-        if (!documentId.startsWith('/') || documentId.endsWith('/') ||
-            documentId.length > 4096) {
-            throw java.io.FileNotFoundException("Malformed document ID")
-        }
-        val parts = documentId.substring(1).split('/')
-        if (parts.any { it.isEmpty() || it == "." || it == ".." }) {
-            throw java.io.FileNotFoundException("Malformed document ID")
-        }
-        return "/" + parts.joinToString("/")
     }
 
     private fun mimeTypeFor(name: String): String {

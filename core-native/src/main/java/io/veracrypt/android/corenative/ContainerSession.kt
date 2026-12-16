@@ -103,13 +103,19 @@ object ContainerSessionManager {
         return when {
             handle > 0L -> {
                 val session = ContainerSession(handle)
-                when (session.fileSystemType()) {
-                    NativeBridge.FS_FAT32, NativeBridge.FS_EXFAT ->
-                        SessionOpenResult.Success(session)
-                    else -> {
-                        session.close()
-                        SessionOpenResult.UnsupportedFileSystem
+                try {
+                    when (session.fileSystemType()) {
+                        NativeBridge.FS_FAT32, NativeBridge.FS_EXFAT ->
+                            SessionOpenResult.Success(session)
+                        else -> {
+                            session.close()
+                            SessionOpenResult.UnsupportedFileSystem
+                        }
                     }
+                } catch (_: Exception) {
+                    // A native handle already exists; never leak it when validation fails.
+                    runCatching { session.close() }
+                    SessionOpenResult.IoError
                 }
             }
             handle == NativeBridge.OPEN_WRONG_PASSWORD ->
