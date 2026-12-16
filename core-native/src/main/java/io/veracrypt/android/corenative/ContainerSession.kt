@@ -29,6 +29,9 @@ sealed interface SessionOpenResult {
 class ContainerSession internal constructor(
     internal val handle: Long
 ) : Closeable {
+    /** Process-independent, non-reusable namespace for Android document and viewer IDs. */
+    val accessId: String = java.util.UUID.randomUUID().toString()
+
     private val closed = AtomicBoolean(false)
     private val gate = Any()
     private val cancellationCallbacks = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()

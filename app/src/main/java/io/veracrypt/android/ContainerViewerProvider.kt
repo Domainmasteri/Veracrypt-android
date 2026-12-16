@@ -21,12 +21,17 @@ class ContainerViewerProvider : ContentProvider() {
         const val AUTHORITY = "io.veracrypt.android.viewer"
         private const val CHUNK_SIZE = 64 * 1024
 
-        fun buildUri(path: String): Uri =
+        fun buildUri(
+            path: String,
+            session: io.veracrypt.android.corenative.ContainerSession =
+                requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull())
+        ): Uri =
             Uri.Builder()
                 .scheme("content")
                 .authority(AUTHORITY)
                 .appendPath("entry")
-                .appendQueryParameter("path", path)
+                .appendPath(session.accessId)
+                .appendPath(path)
                 .build()
     }
 
@@ -39,12 +44,12 @@ class ContainerViewerProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?
     ): Cursor {
-        val requestedPath = requirePath(uri)
         val result = MatrixCursor(
             projection ?: arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
         )
         val session = VeraCryptDocumentsProvider.mountedSessionOrNull()
             ?: throw FileNotFoundException("No mounted container")
+        val requestedPath = requirePath(uri, session)
         val entry = lookupEntry(session, requestedPath)
             ?: throw FileNotFoundException("Unknown container entry")
         if (entry.isDirectory) throw FileNotFoundException("Entry is a directory")
@@ -56,9 +61,9 @@ class ContainerViewerProvider : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String {
-        val requestedPath = requirePath(uri)
         val session = VeraCryptDocumentsProvider.mountedSessionOrNull()
             ?: throw FileNotFoundException("No mounted container")
+        val requestedPath = requirePath(uri, session)
         val entry = lookupEntry(session, requestedPath)
             ?: throw FileNotFoundException("Unknown container entry")
         if (entry.isDirectory) throw FileNotFoundException("Entry is a directory")
@@ -87,7 +92,7 @@ class ContainerViewerProvider : ContentProvider() {
         signal?.throwIfCanceled()
         val session = VeraCryptDocumentsProvider.mountedSessionOrNull()
             ?: throw FileNotFoundException("No mounted container")
-        val requestedPath = requirePath(uri)
+        val requestedPath = requirePath(uri, session)
         val entry = lookupEntry(session, requestedPath)
             ?: throw FileNotFoundException("Unknown container entry")
         if (entry.isDirectory) throw FileNotFoundException("Entry is a directory")
@@ -114,7 +119,7 @@ class ContainerViewerProvider : ContentProvider() {
                         }
                         if (toRead <= 0) break
                         val chunk = session.read(requestedPath, offset, toRead)
-                            ?: throw FileNotFoundException("Could not read $requestedPath")
+                            ?: throw FileNotFoundException("Container read failed")
                         if (chunk.size != toRead) {
                             throw java.io.IOException("Incomplete container read")
                         }
@@ -166,15 +171,23 @@ class ContainerViewerProvider : ContentProvider() {
         selectionArgs: Array<out String>?
     ): Int = throw UnsupportedOperationException("Read-only provider")
 
-    private fun requirePath(uri: Uri): String {
-        val path = uri.getQueryParameter("path")
-        require(!path.isNullOrBlank()) { "Missing path query parameter" }
-        require(path.startsWith('/') && !path.endsWith('/') && path.length <= 4096) {
-            "Malformed container path"
+    private fun requirePath(
+        uri: Uri,
+        session: io.veracrypt.android.corenative.ContainerSession
+    ): String {
+        val segments = uri.pathSegments
+        if (uri.scheme != "content" || uri.authority != AUTHORITY ||
+            uri.query != null || uri.fragment != null || segments.size != 3 ||
+            segments[0] != "entry" || segments[1] != session.accessId) {
+            throw FileNotFoundException("Expired or malformed viewer URI")
         }
-        require(path.substring(1).split('/').none { it.isEmpty() || it == "." || it == ".." }) {
-            "Malformed container path"
+        val path = segments[2]
+        if (!path.startsWith('/') || path.endsWith('/') || path.length > 4096 ||
+            path.substring(1).split('/').any { it.isEmpty() || it == "." || it == ".." }) {
+            throw FileNotFoundException("Malformed container path")
         }
+        // Reject noncanonical aliases, including alternate encodings.
+        if (uri != buildUri(path, session)) throw FileNotFoundException("Malformed viewer URI")
         return path
     }
 

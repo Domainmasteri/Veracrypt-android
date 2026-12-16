@@ -30,6 +30,7 @@ import java.util.concurrent.Executors
 
 private const val KEY_PENDING_EXPORT_PATH = "pending_export_folder_path"
 private const val KEY_CURRENT_PATH = "current_path"
+private const val KEY_SESSION_ID = "container_session_id"
 
 class FileExplorerActivity : AppCompatActivity() {
 
@@ -37,6 +38,10 @@ class FileExplorerActivity : AppCompatActivity() {
     private val adapter = EntryAdapter()
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private var currentPath: String = "/"
+    private var explorerSession: ContainerSession? = null
+
+    private fun activeExplorerSession(): ContainerSession? =
+        explorerSession?.takeIf { it === VeraCryptDocumentsProvider.mountedSessionOrNull() }
 
     /** Holds the container path of the folder to be exported, across configuration changes. */
     private var pendingExportFolderPath: String? = null
@@ -81,16 +86,20 @@ class FileExplorerActivity : AppCompatActivity() {
             if (currentPath != "/") navigateUp() else finish()
         }
 
-        if (!VeraCryptDocumentsProvider.isMounted()) {
+        val session = VeraCryptDocumentsProvider.mountedSessionOrNull()
+        if (session == null || (savedInstanceState != null &&
+                savedInstanceState.getString(KEY_SESSION_ID) != session.accessId)) {
             finish()
             return
         }
+        explorerSession = session
         loadPath(savedInstanceState?.getString(KEY_CURRENT_PATH) ?: "/")
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(KEY_CURRENT_PATH, currentPath)
+        outState.putString(KEY_SESSION_ID, explorerSession?.accessId)
         pendingExportFolderPath?.let { outState.putString(KEY_PENDING_EXPORT_PATH, it) }
     }
 
@@ -113,7 +122,7 @@ class FileExplorerActivity : AppCompatActivity() {
     }
 
     private fun loadPath(path: String) {
-        val session = VeraCryptDocumentsProvider.mountedSessionOrNull() ?: run {
+        val session = activeExplorerSession() ?: run {
             finish()
             return
         }
@@ -127,6 +136,10 @@ class FileExplorerActivity : AppCompatActivity() {
                     ?: throw IllegalStateException("nativeListDir returned null for $path")
 
                 runOnUiThread {
+                    if (activeExplorerSession() !== session || isFinishing || isDestroyed) {
+                        finish()
+                        return@runOnUiThread
+                    }
                     currentPath = path
                     adapter.submit(listed)
                     binding.progress.visibility = View.GONE
@@ -166,7 +179,7 @@ class FileExplorerActivity : AppCompatActivity() {
      * preserving the directory structure inside the destination.
      */
     private fun exportFolderToUri(containerFolderPath: String, destTreeUri: Uri) {
-        val session = VeraCryptDocumentsProvider.mountedSessionOrNull() ?: run {
+        val session = activeExplorerSession() ?: run {
             finish()
             return
         }
@@ -209,7 +222,7 @@ class FileExplorerActivity : AppCompatActivity() {
         destDirUri: Uri,
         counts: IntArray
     ) {
-        val entries = session.list(containerPath) ?: return
+        val entries = session.list(containerPath) ?: throw IOException("Could not list container directory")
         for (entry in entries) {
             if (entry.isDirectory) {
                 val subDirUri = try {
@@ -221,7 +234,11 @@ class FileExplorerActivity : AppCompatActivity() {
                     )
                 } catch (_: Exception) {
                     null
-                } ?: continue
+                }
+                if (subDirUri == null) {
+                    counts[1]++
+                    continue
+                }
                 exportContainerDirectory(session, entry.path, subDirUri, counts)
             } else {
                 try {
@@ -240,9 +257,13 @@ class FileExplorerActivity : AppCompatActivity() {
                             val toRead = (entry.sizeBytes - offset).coerceAtMost(chunkSize.toLong()).toInt()
                             val chunk = session.read(entry.path, offset, toRead)
                                 ?: throw IOException("nativeReadFile returned null for ${entry.path}")
-                            if (chunk.isEmpty()) break
-                            output.write(chunk)
-                            offset += chunk.size
+                            try {
+                                if (chunk.size != toRead) throw IOException("Incomplete container read")
+                                output.write(chunk)
+                                offset += chunk.size
+                            } finally {
+                                chunk.fill(0)
+                            }
                         }
                     } ?: throw IOException("Could not open output stream for ${entry.name}")
                     counts[0]++
@@ -271,7 +292,11 @@ class FileExplorerActivity : AppCompatActivity() {
     }
 
     private fun launchExternalPreview(entry: VolumeEntry, mime: String) {
-        val uri: Uri = ContainerViewerProvider.buildUri(entry.path)
+        val session = activeExplorerSession() ?: run {
+            finish()
+            return
+        }
+        val uri: Uri = ContainerViewerProvider.buildUri(entry.path, session)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
