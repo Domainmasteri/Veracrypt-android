@@ -46,3 +46,9 @@ jni/libs/
 *.apk
 *.ap_
 *.dex
+
+# External Android signing material
+keystore.properties
+*.p12
+*.pfx
+*.aab

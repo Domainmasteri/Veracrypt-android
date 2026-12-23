@@ -92,16 +92,35 @@ tests in `ImagePreviewInstrumentedTest` and `ReadOnlyProviderInstrumentedTest`.
 
 ## Release signing
 
-Release signing is configured exclusively through environment variables. No
-signing secret is read from `local.properties` or another properties file.
+Use JDK 17, Android SDK 35, Build Tools 35.0.0 and the native build
+prerequisites above. The app applies [release-signing.gradle](gradle/release-signing.gradle).
+Use a trusted login environment with VERACRYPT_SIGNING_PROPERTIES exported
+as an absolute path to the external keystore.properties file. Check availability
+without displaying the path or its contents.
 
 ```bash
-export VERACRYPT_KEYSTORE_PATH=/absolute/path/to/keystore.jks
-export VERACRYPT_KEYSTORE_PASSWORD='...'
-export VERACRYPT_KEY_ALIAS='...'
-export VERACRYPT_KEY_PASSWORD='...'
-./gradlew :app:assembleRelease
+test -n "$VERACRYPT_SIGNING_PROPERTIES" && test -r "$VERACRYPT_SIGNING_PROPERTIES"
+./gradlew :app:checkReleaseSigningInputs --no-configuration-cache --no-daemon
+./gradlew :app:assembleRelease --no-configuration-cache --no-daemon &&
+  "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
 ```
+
+Java Properties must contain storeFile, storePassword, keyAlias and keyPassword.
+An absolute storeFile is used directly. A relative one starts at the properties
+file's directory. Keep both files outside the checkout. Use only a dedicated
+release key. Standard Android debug aliases and debug.keystore are rejected.
+Do not enable shell tracing, Gradle debug logs or build scans with credentials.
+The input check validates presence and readability. Signing tests the actual
+credentials. [apksigner verify](https://developer.android.com/tools/apksigner)
+checks APK signature validity. Also confirm the expected signer independently
+before distribution.
+
+Only when VERACRYPT_SIGNING_PROPERTIES is unset does the CI alternative apply.
+It requires VERACRYPT_KEYSTORE_PATH, VERACRYPT_KEYSTORE_PASSWORD,
+VERACRYPT_KEY_ALIAS and VERACRYPT_KEY_PASSWORD together. Legacy relative CI
+paths use the app module directory. The workflow retains its existing temporary
+keystore handling. Debug builds need none of these settings. Run untrusted
+branches in a clean environment without access to signing credentials.
 
 ## Security status
 

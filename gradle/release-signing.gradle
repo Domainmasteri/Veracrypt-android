@@ -1,0 +1,78 @@
+import java.util.Properties
+
+// Apply only in the Android application module, after com.android.application.
+def propertiesVariable = 'VERACRYPT_SIGNING_PROPERTIES'
+def ciPrefix = 'VERACRYPT_'
+def environment = providers
+def propertiesPath = environment.environmentVariable(propertiesVariable).orNull
+def settings = new Properties()
+def baseDir = project.projectDir
+def failure = null
+def keyFile = null
+
+// A configured properties file takes precedence as a unit. Never mix credentials.
+if (propertiesPath != null) {
+    try {
+        def source = new File(propertiesPath)
+        if (!source.isAbsolute() || !source.isFile() || !source.canRead()) {
+            failure = "Set ${propertiesVariable} to an absolute, readable properties file."
+        } else {
+            baseDir = source.parentFile
+            source.withInputStream { input -> settings.load(input) }
+        }
+    } catch (Exception ignored) {
+        failure = "Cannot read ${propertiesVariable}. Check the Java properties file."
+    }
+} else {
+    [storeFile: 'KEYSTORE_PATH', storePassword: 'KEYSTORE_PASSWORD',
+     keyAlias: 'KEY_ALIAS', keyPassword: 'KEY_PASSWORD'].each { field, suffix ->
+        def value = environment.environmentVariable(ciPrefix + suffix).orNull
+        if (value != null) settings.setProperty(field, value)
+    }
+}
+
+if (failure == null) {
+    def missing = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].findAll {
+        !settings.getProperty(it)?.trim()
+    }
+    if (missing) {
+        failure = "Set ${propertiesVariable} or provide all CI signing variables. Missing fields: " +
+            missing.join(', ')
+    } else {
+        try {
+            def path = new File(settings.getProperty('storeFile'))
+            keyFile = path.isAbsolute() ? path : new File(baseDir, path.path)
+            if (!keyFile.isFile() || !keyFile.canRead()) {
+                failure = 'The release storeFile must be a readable keystore.'
+            } else if (keyFile.canonicalFile.name.equalsIgnoreCase('debug.keystore') ||
+                       settings.getProperty('keyAlias').trim().equalsIgnoreCase('androiddebugkey')) {
+                failure = 'Android debug credentials cannot sign a release.'
+            }
+        } catch (Exception ignored) {
+            failure = 'Cannot resolve the release keystore.'
+        }
+    }
+}
+
+def androidExtension = project.extensions.getByName('android')
+def releaseConfig = androidExtension.signingConfigs.create('release')
+if (failure == null) {
+    releaseConfig.storeFile = keyFile
+    releaseConfig.storePassword = settings.getProperty('storePassword')
+    releaseConfig.keyAlias = settings.getProperty('keyAlias')
+    releaseConfig.keyPassword = settings.getProperty('keyPassword')
+}
+androidExtension.buildTypes.getByName('release').signingConfig = releaseConfig
+
+// Only release artifact tasks require credentials. Debug builds and IDE sync stay usable.
+def signingCheck = tasks.register('checkReleaseSigningInputs') {
+    doLast {
+        if (failure != null) throw new GradleException("Release signing: " + failure)
+    }
+}
+tasks.configureEach { candidate ->
+    if (candidate.name == 'preReleaseBuild' ||
+        candidate.name ==~ /^(assemble|validateSigning|package|bundle|sign)Release.*/) {
+        candidate.dependsOn(signingCheck)
+    }
+}
