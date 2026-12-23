@@ -8,7 +8,7 @@ VeraCrypt distribution.
 
 - Header decryption: AES-256-XTS with PBKDF2-HMAC-SHA-512 (500,000 iterations)
 - Filesystems: FAT32 and exFAT, read-only
-- Access: in-app browser, read-only SAF `DocumentsProvider`, and read-only
+- Access: in-app browser with folder search and image preview, read-only SAF `DocumentsProvider`, and read-only
   streaming to an external viewer
 - Android: minSdk 26, target/compileSdk 35
 
@@ -29,15 +29,22 @@ and security limitations.
 ## Trying the read-only prototype
 
 1. Build/install the debug APK on a test device.
-2. Select a supported VeraCrypt container, enter its password and browse the contents.
-3. Preview or explicitly export a file/folder only if its plaintext may leave the
-   container. External apps and destination providers may retain it.
-4. Return to the main screen and select **Lock container** when finished.
-   Locking invalidates access to the mounted session; it does not erase any
-   plaintext already copied or received by another app.
+2. Copy the public [gallery fixture](core-native/src/androidTest/assets/gallery_test.vc)
+   to the device. Open it with the password `test` and enter `NESTED`.
+3. Type `png` in the folder search. Tap `Blue.PNG` and move to `Red.png` with
+   the next button. These are deliberately tiny solid-colour images. Close the
+   preview, clear the filter and tap `Wrong.jpg` to see the error state.
+4. Leaving the app closes the preview. The container stays open for browsing
+   and SAF access. Select **Lock** in the browser or **Lock container** on the
+   main screen when finished.
 
-Use public synthetic fixtures for demos, not personal encrypted volumes.
-The supported scope and independent-review requirements remain unchanged.
+A tap on a JPEG, PNG or WebP opens the in-app preview. Long-press an image
+to request an external viewer, or a folder to export it. Confirm only if the
+recipient may keep a plaintext copy. Locking cannot erase copies already made.
+The interface follows the device language and includes Finnish and English.
+
+Use synthetic data for demos. The fixture tests this reader and does not
+establish compatibility with containers produced by the official desktop app.
 
 ## Local build
 
@@ -53,6 +60,16 @@ Requirements:
 ./gradlew :core-native:connectedAndroidTest :app:connectedDebugAndroidTest
 ./gradlew :core-native:assembleDebug -PveracryptSanitizers=true
 ```
+
+### Gallery smoke test on Linux
+
+With a C++17 compiler, JDK 17 (`JAVA_HOME` set) and Kotlin CLI 2.0.21, run
+`bash tools/check_gallery.sh` from the repository root. This builds the
+production JNI reader against the host headers and opens the synthetic
+fixture through the Kotlin session API. It checks the folder, image bytes,
+colours, malformed file and session close. It uses Java ImageIO for the pixel
+checks. The Android decoder and activity lifecycle have separate instrumented
+tests in `ImagePreviewInstrumentedTest` and `ReadOnlyProviderInstrumentedTest`.
 
 ## Release signing
 

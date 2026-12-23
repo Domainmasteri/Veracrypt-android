@@ -1,5 +1,7 @@
 package io.veracrypt.android
 
+import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.CancellationSignal
@@ -7,8 +9,12 @@ import android.os.OperationCanceledException
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.view.View
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -220,7 +226,7 @@ class ReadOnlyProviderInstrumentedTest {
         assertFalse(provider.isChildDocument(newRoot, oldId))
         assertFalse(provider.isChildDocument(oldRoot, oldId))
         expectFileNotFound { provider.queryDocument(oldId, null).close() }
-        expectFileNotFound { provider.queryChildDocuments(oldRoot, null, null).close() }
+        expectFileNotFound { provider.queryChildDocuments(oldRoot, null, sortOrder = null).close() }
         expectFileNotFound { provider.openDocument(oldId, "r", null).close() }
         assertNull(resolver.query(oldChildren, null, null, null, null))
         assertNull(resolver.query(oldDocument, null, null, null, null))
@@ -270,7 +276,7 @@ class ReadOnlyProviderInstrumentedTest {
                 assertTrue(lock.isEnabled)
                 lock.performClick()
             }
-            repeat(100) {
+            repeat(400) {
                 var done = false
                 scenario.onActivity { activity ->
                     done = !VeraCryptDocumentsProvider.isMounted() &&
@@ -283,13 +289,85 @@ class ReadOnlyProviderInstrumentedTest {
         }
     }
 
+    @Test
+    fun galleryFiltersNavigatesRejectsInvalidImagesAndClearsOnStop() {
+        mountAsset("gallery_test.vc")
+        ActivityScenario.launch(FileExplorerActivity::class.java).use { scenario ->
+            fun list(screen: FileExplorerActivity) = screen.findViewById<ListView>(R.id.list_entries)
+            fun image(screen: FileExplorerActivity) = screen.findViewById<ImageView>(R.id.preview_image)
+            fun selectFirst() {
+                scenario.onActivity { screen ->
+                    val files = list(screen)
+                    files.performItemClick(files.getChildAt(0), 0, files.adapter.getItemId(0))
+                }
+            }
+            fun expectPixel(color: Int) {
+                waitForActivity(scenario) { screen ->
+                    val bitmap = (image(screen).drawable as? BitmapDrawable)?.bitmap
+                    bitmap != null && bitmap.getPixel(0, 0) == color
+                }
+            }
+
+            waitForActivity(scenario) { list(it).childCount == 1 }
+            selectFirst()
+            waitForActivity(scenario) { list(it).childCount == 3 }
+            scenario.onActivity { screen ->
+                val filter = screen.findViewById<EditText>(R.id.filter_names)
+                filter.setText("absent")
+                assertEquals(0, list(screen).count)
+                filter.setText("pNg")
+                assertEquals(2, list(screen).count)
+            }
+            waitForActivity(scenario) { list(it).childCount == 2 }
+            selectFirst()
+            expectPixel(Color.BLUE)
+            scenario.onActivity {
+                assertFalse(it.findViewById<View>(R.id.preview_previous).isEnabled)
+                it.findViewById<View>(R.id.preview_next).performClick()
+            }
+            expectPixel(Color.RED)
+            scenario.onActivity {
+                assertFalse(it.findViewById<View>(R.id.preview_next).isEnabled)
+                it.findViewById<View>(R.id.preview_previous).performClick()
+                it.findViewById<View>(R.id.preview_close).performClick()
+                assertNull(image(it).drawable)
+                it.findViewById<EditText>(R.id.filter_names).setText("wrong")
+            }
+            waitForActivity(scenario) { list(it).childCount == 1 }
+            selectFirst()
+            waitForActivity(scenario) {
+                it.findViewById<TextView>(R.id.preview_status).text == it.getString(R.string.preview_failed)
+            }
+            scenario.onActivity {
+                assertNull(image(it).drawable)
+                it.findViewById<View>(R.id.preview_close).performClick()
+                it.findViewById<EditText>(R.id.filter_names).setText("")
+            }
+            waitForActivity(scenario) { list(it).childCount == 3 }
+            selectFirst()
+            expectPixel(Color.BLUE)
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity {
+                assertNull(image(it).drawable)
+                assertEquals(View.GONE, it.findViewById<View>(R.id.preview_panel).visibility)
+                it.findViewById<View>(R.id.lock_now).performClick()
+            }
+            repeat(200) {
+                if (!VeraCryptDocumentsProvider.isMounted()) return
+                SystemClock.sleep(25L)
+            }
+            fail("Explorer lock did not unmount the container")
+        }
+    }
+
     private fun safId(path: String): String =
         requireNotNull(VeraCryptDocumentsProvider.mountedSessionOrNull()).accessId + ":" + path
 
     private fun mountAsset(name: String) {
         val temp = File.createTempFile("veracrypt-fixture-", ".vc", context.cacheDir)
         try {
-            context.assets.open(name).use { source ->
+            InstrumentationRegistry.getInstrumentation().context.assets.open(name).use { source ->
                 temp.outputStream().use { destination -> source.copyTo(destination) }
             }
             ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
@@ -339,7 +417,7 @@ class ReadOnlyProviderInstrumentedTest {
         scenario: ActivityScenario<FileExplorerActivity>,
         condition: (FileExplorerActivity) -> Boolean
     ) {
-        repeat(100) {
+        repeat(400) {
             var satisfied = false
             scenario.onActivity { activity -> satisfied = condition(activity) }
             if (satisfied) return

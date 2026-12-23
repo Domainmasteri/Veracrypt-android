@@ -4,10 +4,11 @@
     android:layout_height="match_parent">
 
     <LinearLayout
+        android:id="@+id/browser"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -16,8 +17,8 @@
 
             <ImageButton
                 android:id="@+id/btn_up"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/explorer_up"
                 android:src="@android:drawable/ic_media_previous" />
@@ -32,9 +33,29 @@
                 android:ellipsize="start"
                 android:singleLine="true"
                 android:text="@string/explorer_root_path"
-                android:textColor="#000000"
+                android:textColor="?android:attr/textColorPrimary"
                 android:textStyle="bold" />
+            <Button
+                android:id="@+id/lock_now"
+                style="?attr/borderlessButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/explorer_lock" />
         </LinearLayout>
+
+        <EditText
+            android:id="@+id/filter_names"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:hint="@string/filter_names"
+            android:inputType="textFilter|textNoSuggestions"
+            android:importantForAutofill="no"
+            android:imeOptions="actionDone|flagNoPersonalizedLearning"
+            android:saveEnabled="false"
+            android:maxLength="128"
+            android:singleLine="true" />
 
         <ProgressBar
             android:id="@+id/progress"
@@ -58,7 +79,76 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:text="@string/explorer_empty"
-            android:textColor="#000000" />
+            android:textColor="?android:attr/textColorPrimary" />
     </LinearLayout>
 
+    <LinearLayout
+        android:id="@+id/preview_panel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/preview_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="middle"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textStyle="bold" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <ImageView
+                android:id="@+id/preview_image"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:saveEnabled="false"
+                android:scaleType="fitCenter" />
+
+            <TextView
+                android:id="@+id/preview_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:accessibilityLiveRegion="polite" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/preview_previous"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/preview_previous"
+                android:src="@android:drawable/ic_media_previous" />
+
+            <Button
+                android:id="@+id/preview_close"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/preview_close" />
+
+            <ImageButton
+                android:id="@+id/preview_next"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/preview_next"
+                android:src="@android:drawable/ic_media_next" />
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

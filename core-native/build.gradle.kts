@@ -25,6 +25,7 @@ android {
                 cppFlags += listOf("-std=c++17", "-Wall")
                 arguments += listOf(
                     "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     "-DVERACRYPT_ENABLE_SANITIZERS=${if (nativeSanitizersEnabled.get()) "ON" else "OFF"}"
                 )
             }

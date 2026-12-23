@@ -13,10 +13,20 @@ Anything not explicitly listed as supported must fail closed as unsupported.
 | Filesystem | FAT32 | Read-only, under active hardening |
 | Filesystem | exFAT | Read-only, under active hardening |
 | Android SAF | Listing and streaming existing files | Read-only |
-| Preview | Pipe-based plaintext stream to a selected viewer | Read-only |
+| Browser | Search names in the current folder and lock the active session | Read-only |
+| Local preview | JPEG, PNG and WebP still images in the filtered list | Read-only |
+| External preview | Pipe-based plaintext stream to a selected viewer | Read-only |
 
 The FAT32 and exFAT readers are experimental until the interoperability,
 corruption and fuzz test matrices in `veracrypt_roadmap.md` are complete.
+
+## Local preview limits
+
+The browser reads one selected image at a time. Files must be at most 16 MiB,
+with at most 64 million pixels and no edge longer than 16,384 pixels. The
+decoder requests a sampled image up to 2,048 pixels per edge. JPEG orientation
+uses EXIF metadata. The file extension must match the detected format. On
+failure, the browser shows an error and does not launch another app.
 
 ## Explicitly unsupported
 

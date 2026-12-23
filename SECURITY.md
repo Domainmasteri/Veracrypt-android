@@ -35,6 +35,13 @@ The native layer owns a duplicated read-only descriptor per opaque session.
   do not create cryptographic integrity.
 - Decrypted bytes necessarily exist in process and pipe buffers. Android may
   schedule or snapshot process memory outside this app's control.
+- Local image preview trusts Android image and metadata decoders. It uses no
+  app-managed disk cache and grants no external URI. Encoded byte arrays are
+  cleared after use. Closing the preview, stopping the activity or losing the
+  session dismisses the image and discards late results. Bitmap and graphics
+  memory are managed by Android and cannot be guaranteed to be erased.
+- Closing a preview or backgrounding the activity leaves the mounted session
+  accessible to authorized SAF clients. Use the explicit lock to close it.
 - External preview transfers plaintext to another application, which may retain
   or upload it. Grants are read-only and scoped to the selected content URI.
 - A process restart expires the in-memory mount. The provider fails closed and

@@ -374,3 +374,32 @@ print(f"Written {uninitialized_out} ({len(uninitialized_container)} bytes)")
 print(f"exFAT uninitialized fixture SHA-256: {hashlib.sha256(uninitialized_container).hexdigest()}")
 assert hashlib.sha256(uninitialized_container).hexdigest() == \
     "d1032368889f76df5b9f308974d0880cb66c8ab74882a120ee83149c8fb8231c"
+
+# Two synthetic PNGs and a deliberately invalid image for the read-only UI tests.
+# The files use three adjacent, individually allocated single-cluster streams.
+def pixel_png(rgb):
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+            chunk(b"IDAT", zlib.compress(b"\0" + rgb, 0)) + chunk(b"IEND", b""))
+
+
+gallery = bytearray(exfat_plaintext)
+gallery[26 * 512] = 0x7F
+gallery[24 * 512 + 6 * 4:24 * 512 + 9 * 4] = bytes(12)
+gallery[28 * 512:32 * 512] = bytes(4 * 512)
+for index, (name, data) in enumerate((
+        ("Blue.PNG", pixel_png(b"\x00\x00\xff")),
+        ("Red.png", pixel_png(b"\xff\x00\x00")),
+        ("Wrong.jpg", b"not an image"))):
+    record = make_exfat_file_set(name, False, 6 + index, len(data), True)
+    offset = 28 * 512 + index * 96
+    gallery[offset:offset + len(record)] = record
+    start = (29 + index) * 512
+    gallery[start:start + len(data)] = data
+gallery_out = Path(__file__).parent / "gallery_test.vc"
+gallery_out.write_bytes(build_container(bytes(gallery), bytes(range(64)), bytes(range(192, 256))))
+print(f"Written {gallery_out} ({gallery_out.stat().st_size} bytes)")

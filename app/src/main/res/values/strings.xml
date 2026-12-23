@@ -35,4 +35,18 @@
     <string name="export_cleanup_warning">Some incomplete plaintext files could not be removed from the selected destination.</string>
     <string name="file_meta_folder">Folder</string>
 
+    <string name="explorer_lock">Lock</string>
+    <string name="filter_names">Search this folder</string>
+    <string name="no_matches">No matching files or folders.</string>
+    <string name="list_failed">Could not read the folder.</string>
+    <string name="preview_next">Next image</string>
+    <string name="preview_previous">Previous image</string>
+    <string name="preview_close">Close</string>
+    <string name="preview_heading">%1$d / %2$d · %3$s</string>
+    <string name="preview_loading">Opening image…</string>
+    <string name="preview_failed">Cannot preview this image. Check the file format and dimensions.</string>
+    <string name="preview_size_limit">Local preview supports images up to 16 MiB.</string>
+    <string name="preview_hint">%1$s · Hold to open externally</string>
+    <string name="scope_note">Experimental · Read only · FAT32 / exFAT</string>
+    <string name="export_failed">Export stopped. Files already copied may remain in the destination.</string>
 </resources>

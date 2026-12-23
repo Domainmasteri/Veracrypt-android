@@ -31,6 +31,33 @@ VCSession fixture_session(int fd, uint8_t firstKeyByte) {
     return state;
 }
 
+bool test_gallery(const std::string& assets) {
+    ScopedFd fd(open((assets + "/gallery_test.vc").c_str(), O_RDONLY));
+    if (!check(fd.get() >= 0, "open gallery fixture")) return false;
+    ScopedSessionContext context(fixture_session(fd.get(), 0u));
+    ExFatInfo info{};
+    if (!check(exfat_read_bpb(fd.get(), &info) &&
+               exfat_validate_root_metadata(fd.get(), &info, true),
+               "gallery metadata validation")) return false;
+    for (const char* name : {"Blue.PNG", "Red.png", "Wrong.jpg"}) {
+        DirEntry file{};
+        const std::string path = std::string("/NESTED/") + name;
+        if (!check(exfat_find_file(fd.get(), info, path.c_str(), file) &&
+                   !file.isDir && file.name == name, "gallery file lookup")) return false;
+        std::array<uint8_t, 512> bytes{};
+        const auto count = exfat_read_file_data(fd.get(), info, file, 0u,
+                                                bytes.data(), bytes.size());
+        if (!check(count >= 8 && (uint64_t)count == file.sizeBytes,
+                   "gallery stream length")) return false;
+        if (file.name == "Wrong.jpg") {
+            if (!check(count == 12 && memcmp(bytes.data(), "not an image", 12) == 0,
+                       "gallery invalid image")) return false;
+        } else if (!check(memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) == 0,
+                          "gallery PNG signature")) return false;
+    }
+    return true;
+}
+
 bool test_exfat(const std::string& assets) {
     ScopedFd fd(open((assets + "/exfat_test.vc").c_str(), O_RDONLY));
     if (!check(fd.get() >= 0, "open exFAT fixture")) return false;
@@ -156,5 +183,5 @@ int main(int argc, char** argv) {
     return check(run_crypto_self_tests(), "crypto known-answer tests") &&
            check(run_filesystem_self_tests(), "filesystem self-tests") &&
            test_fat32(argv[1]) && test_exfat(argv[1]) &&
-           test_uninitialized_fixture(argv[1]) ? 0 : 1;
+           test_gallery(argv[1]) && test_uninitialized_fixture(argv[1]) ? 0 : 1;
 }

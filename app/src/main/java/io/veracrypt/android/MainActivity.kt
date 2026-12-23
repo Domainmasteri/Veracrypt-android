@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private var busy = false
+    private var showingMounted = false
 
     private val pickContainer = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -61,9 +62,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.btnLockContainer.setOnClickListener { lockContainer() }
-        if (VeraCryptDocumentsProvider.isMounted()) {
-            binding.tvStatus.text = getString(R.string.status_mounted)
-        }
         updateControls()
     }
 
@@ -74,6 +72,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateControls() {
         val mounted = VeraCryptDocumentsProvider.isMounted()
+        if (!busy && mounted != showingMounted) {
+            binding.tvStatus.setText(if (mounted) R.string.status_mounted else R.string.status_idle)
+            showingMounted = mounted
+        }
         binding.btnOpenContainer.isEnabled = !busy && !mounted
         binding.btnBrowseContainer.isEnabled = !busy && mounted
         binding.btnLockContainer.isEnabled = !busy && mounted
@@ -90,10 +92,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 busy = false
-                binding.tvStatus.text = getString(
-                    if (result.isSuccess) R.string.status_idle else R.string.status_error_io
-                )
                 updateControls()
+                if (result.isFailure) binding.tvStatus.setText(R.string.status_error_io)
             }
         }.start()
     }
@@ -126,8 +126,12 @@ class MainActivity : AppCompatActivity() {
                 openContainerWithPassword(uri, password)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
-            .also { dialog -> dialog.setOnDismissListener { input.text.clear() } }
+            .create()
+            .apply {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                setOnDismissListener { input.text.clear() }
+                show()
+            }
     }
 
     private fun openContainerWithPassword(uri: Uri, password: ByteArray) {
@@ -170,7 +174,6 @@ class MainActivity : AppCompatActivity() {
                 when (openResult) {
                     is SessionOpenResult.Success -> {
                         VeraCryptDocumentsProvider.mount(openResult.session)
-                        binding.tvStatus.text = getString(R.string.status_mounted)
                         startActivity(Intent(this, FileExplorerActivity::class.java))
                     }
                     SessionOpenResult.WrongPassword ->
