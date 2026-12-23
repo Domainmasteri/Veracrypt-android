@@ -1,7 +1,7 @@
 # Host native checks
 
 Requirements: Linux, Clang with libFuzzer/ASan/UBSan, CMake 3.22+, and a JDK
-with JNI headers (CI uses JDK 17).
+with JNI headers (the server uses JDK 17).
 
 ```sh
 cmake -S core-native/fuzz -B build/fuzz -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -28,4 +28,4 @@ to reach validation beyond the checksum gate.
 Both host regressions run on pushes and pull requests. Longer fuzz runs and
 Android sanitizer compilation run nightly. If a local sandbox prevents LSan
 from inspecting processes, run checks outside that sandbox or record a local
-`ASAN_OPTIONS=detect_leaks=0` limitation explicitly; CI keeps leak detection on.
+`ASAN_OPTIONS=detect_leaks=0` limitation explicitly; keep leak detection on where supported.

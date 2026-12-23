@@ -26,7 +26,7 @@ The native layer owns a duplicated read-only descriptor per opaque session.
 - A rooted, debug-compromised or physically compromised unlocked device is
   outside the confidentiality boundary.
 - An external viewer is trusted by the user only after the plaintext warning.
-- CI administrators and GitHub release-secret maintainers are trusted.
+- The build server and signing account must be trusted.
 
 ## Important limitations
 
@@ -88,7 +88,7 @@ The native layer owns a duplicated read-only descriptor per opaque session.
 
 ## Release and reporting
 
-Release signing reads only `VERACRYPT_*` environment variables. CI actions are
-pinned to immutable commits and CI performs secret, dependency/license and SBOM
-checks. Report suspected vulnerabilities privately to the repository owner;
+Release signing uses the external file specified by VERACRYPT_SIGNING_PROPERTIES
+or the legacy signing variables. GitHub Actions is not used for builds. Run
+secret, dependency, license and SBOM checks separately before distribution. Report suspected vulnerabilities privately to the repository owner;
 do not include real containers, passwords, keys or decrypted user data.

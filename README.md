@@ -90,6 +90,17 @@ colours, malformed file and session close. It uses Java ImageIO for the pixel
 checks. The Android decoder and activity lifecycle have separate instrumented
 tests in `ImagePreviewInstrumentedTest` and `ReadOnlyProviderInstrumentedTest`.
 
+## Server builds
+
+GitHub Actions workflows have been removed. Run these commands from the repository root in a trusted user session with JDK 17 and Android SDK 35. The optional shared environment file is ~/.config/sorola/build-env.sh. Both commands check the committed fixture digests.
+
+```bash
+bash scripts/build-server.sh debug
+bash scripts/build-server.sh release
+```
+
+Debug runs unit tests and lint. Release builds and verifies the signed APK and writes its SHA-256 digest alongside the APK. Neither command uploads artifacts. Run instrumented tests, host sanitizer tests and security reviews separately.
+
 ## Release signing
 
 Use JDK 17, Android SDK 35, Build Tools 35.0.0 and the native build
@@ -118,8 +129,7 @@ before distribution.
 Only when VERACRYPT_SIGNING_PROPERTIES is unset does the CI alternative apply.
 It requires VERACRYPT_KEYSTORE_PATH, VERACRYPT_KEYSTORE_PASSWORD,
 VERACRYPT_KEY_ALIAS and VERACRYPT_KEY_PASSWORD together. Legacy relative CI
-paths use the app module directory. The workflow retains its existing temporary
-keystore handling. Debug builds need none of these settings. Run untrusted
+paths use the app module directory. Debug builds need none of these settings. Run untrusted
 branches in a clean environment without access to signing credentials.
 
 ## Security status
