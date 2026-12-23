@@ -15,9 +15,12 @@ import android.widget.BaseAdapter
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.doAfterTextChanged
 import io.veracrypt.android.coreapi.VolumeEntry
 import io.veracrypt.android.corenative.ContainerSession
@@ -63,10 +66,11 @@ class FileExplorerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
         binding = ActivityFileExplorerBinding.inflate(layoutInflater)
+        binding.root.applyExplorerInsets()
         setContentView(binding.root)
 
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         binding.filterNames.doAfterTextChanged { filterEntries() }
         binding.previewClose.setOnClickListener { closePreview() }
         binding.previewPrevious.setOnClickListener { showImage(imageIndex - 1) }
@@ -474,6 +478,20 @@ class FileExplorerActivity : AppCompatActivity() {
         val index = trimmed.lastIndexOf('/')
         if (index <= 0) return "/"
         return trimmed.substring(0, index)
+    }
+}
+
+/** Both panels keep their own spacing inside the same system-safe rectangle. */
+internal fun View.applyExplorerInsets() {
+    ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
+        val safe = insets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime()
+        )
+        // Use absolute values so rotation and repeated dispatch never accumulate padding.
+        view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+        insets
     }
 }
 

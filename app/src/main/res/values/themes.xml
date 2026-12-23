@@ -8,4 +8,10 @@
         <item name="colorOnSecondary">@color/black</item>
         <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
     </style>
+
+    <!-- The explorer already has its own path and actions row. -->
+    <style name="Theme.VeraCryptAndroid.Explorer" parent="Theme.VeraCryptAndroid">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+    </style>
 </resources>

@@ -23,6 +23,8 @@
 
         <activity
             android:name=".FileExplorerActivity"
+            android:theme="@style/Theme.VeraCryptAndroid.Explorer"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:exported="false" />
 
         <provider
