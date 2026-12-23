@@ -5,14 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
-import android.widget.BaseAdapter
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
@@ -25,11 +21,9 @@ import androidx.core.widget.doAfterTextChanged
 import io.veracrypt.android.coreapi.VolumeEntry
 import io.veracrypt.android.corenative.ContainerSession
 import io.veracrypt.android.databinding.ActivityFileExplorerBinding
-import io.veracrypt.android.databinding.ItemExplorerEntryBinding
 import io.veracrypt.android.providersaf.VeraCryptDocumentsProvider
 import java.io.Closeable
 import java.io.IOException
-import java.text.DecimalFormat
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -40,7 +34,14 @@ private const val KEY_SESSION_ID = "container_session_id"
 class FileExplorerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityFileExplorerBinding
-    private val adapter = EntryAdapter()
+    private val adapter = BrowserEntries { activeExplorerSession() }
+    private val preferences by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
+    private var grid = false
+    private var selected: VolumeEntry? = null
+    private lateinit var gestures: PreviewGestures
+    private var pageClient: PdfPageClient? = null
+    private var page = 0
+    private var pageCount = 0
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private var closeRegistration: Closeable? = null
     private var folderEntries = emptyList<VolumeEntry>()
@@ -73,8 +74,28 @@ class FileExplorerActivity : AppCompatActivity() {
 
         binding.filterNames.doAfterTextChanged { filterEntries() }
         binding.previewClose.setOnClickListener { closePreview() }
-        binding.previewPrevious.setOnClickListener { showImage(imageIndex - 1) }
-        binding.previewNext.setOnClickListener { showImage(imageIndex + 1) }
+        gestures = PreviewGestures(binding.previewImage, ::step)
+        binding.previewPrevious.setOnClickListener { step(-1) }
+        binding.previewNext.setOnClickListener { step(1) }
+        binding.openExternal.setOnClickListener {
+            selected?.let { entry ->
+                closePreview()
+                openFile(entry)
+            }
+        }
+        grid = preferences.getBoolean("grid", false)
+        binding.viewMode.setOnClickListener {
+            grid = !grid
+            preferences.edit().putBoolean("grid", grid).apply()
+            renderBrowser()
+        }
+        binding.thumbnails.setOnClickListener {
+            adapter.enableThumbnails(!adapter.thumbnails)
+            if (adapter.thumbnails) {
+                Toast.makeText(this, R.string.thumb_notice, Toast.LENGTH_SHORT).show()
+            }
+            renderBrowser()
+        }
         binding.lockNow.setOnClickListener {
             val session = activeExplorerSession() ?: return@setOnClickListener
             binding.lockNow.isEnabled = false
@@ -89,36 +110,31 @@ class FileExplorerActivity : AppCompatActivity() {
                 }
             }.start()
         }
-        binding.listEntries.adapter = adapter
-        binding.listEntries.emptyView = binding.tvEmpty
         binding.btnUp.setOnClickListener { navigateUp() }
-        binding.listEntries.setOnItemClickListener { _, _, position, _ ->
-            val entry = adapter.getItem(position)
-            if (entry.isDirectory) {
-                loadPath(entry.path)
-            } else if (PreviewData.mime(entry) != null) {
-                images = adapter.previewableImages()
-                showImage(images.indexOf(entry))
-            } else {
-                openFile(entry)
+        for (files in listOf<android.widget.AbsListView>(binding.listEntries, binding.gridEntries)) {
+            files.setOnItemClickListener { _, _, position, _ ->
+                val entry = adapter.getItem(position)
+                when {
+                    entry.isDirectory -> loadPath(entry.path)
+                    PreviewData.mime(entry) != null -> {
+                        images = adapter.images()
+                        showImage(images.indexOf(entry))
+                    }
+                    Documents.isText(entry.name) || Documents.isPdf(entry.name) -> showDocument(entry)
+                    else -> openFile(entry)
+                }
+            }
+            files.setOnItemLongClickListener { _, _, position, _ ->
+                val entry = adapter.getItem(position)
+                if (entry.isDirectory) showFolderOptions(entry) else openFile(entry)
+                true
             }
         }
-        binding.listEntries.setOnItemLongClickListener { _, _, position, _ ->
-            val entry = adapter.getItem(position)
-            if (entry.isDirectory) {
-                showFolderOptions(entry)
-                true
-            } else if (PreviewData.mime(entry) != null) {
-                openFile(entry)
-                true
-            } else {
-                false
-            }
-        }
+        renderBrowser()
 
         onBackPressedDispatcher.addCallback(this) {
             when {
-                imageIndex >= 0 -> closePreview()
+                selected != null -> closePreview()
                 !binding.filterNames.text.isNullOrEmpty() -> binding.filterNames.text.clear()
                 else -> navigateUp()
             }
@@ -151,19 +167,52 @@ class FileExplorerActivity : AppCompatActivity() {
         pendingExportFolderPath?.let { outState.putString(KEY_PENDING_EXPORT_PATH, it) }
     }
 
+    private fun renderBrowser() {
+        val empty = adapter.count == 0
+        binding.listEntries.visibility = if (!grid && !empty) View.VISIBLE else View.GONE
+        binding.gridEntries.visibility = if (grid && !empty) View.VISIBLE else View.GONE
+        binding.tvEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+        if (grid) {
+            if (binding.listEntries.adapter != null) binding.listEntries.adapter = null
+            if (binding.gridEntries.adapter == null) binding.gridEntries.adapter = adapter
+        } else {
+            if (binding.gridEntries.adapter != null) binding.gridEntries.adapter = null
+            if (binding.listEntries.adapter == null) binding.listEntries.adapter = adapter
+        }
+        binding.viewMode.setImageResource(if (grid) R.drawable.ic_list else R.drawable.ic_grid)
+        binding.viewMode.contentDescription = getString(if (grid) R.string.view_list else R.string.view_grid)
+        binding.thumbnails.setImageResource(if (adapter.thumbnails) R.drawable.ic_eye_off else R.drawable.ic_eye)
+        binding.thumbnails.contentDescription = getString(
+            if (adapter.thumbnails) R.string.thumb_off else R.string.thumb_on)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        SessionTimer.interaction()
+    }
+
     override fun onResume() {
         super.onResume()
+        SessionTimer.checkNow()
         if (activeExplorerSession() == null) finish()
     }
 
     override fun onStop() {
         closePreview()
+        if (adapter.thumbnails) {
+            adapter.enableThumbnails(false)
+            // Drop old rows immediately while the activity is stopped.
+            binding.gridEntries.adapter = null
+            binding.listEntries.adapter = null
+            renderBrowser()
+        }
         super.onStop()
     }
 
     override fun onDestroy() {
         closeRegistration?.close()
         closePreview()
+        adapter.close()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -173,10 +222,18 @@ class FileExplorerActivity : AppCompatActivity() {
         binding.tvEmpty.setText(if (query.isEmpty()) R.string.explorer_empty else R.string.no_matches)
         adapter.submit(if (query.isEmpty()) folderEntries else
             folderEntries.filter { it.name.contains(query, ignoreCase = true) })
+        renderBrowser()
     }
 
     private fun closePreview() {
-        if (imageIndex < 0) return
+        if (selected == null) return
+        selected = null
+        pageClient?.close()
+        pageClient = null
+        pageCount = 0
+        gestures.reset()
+        binding.previewText.text = null
+        binding.textScroll.visibility = View.GONE
         previewGeneration++
         imageIndex = -1
         images = emptyList()
@@ -185,23 +242,95 @@ class FileExplorerActivity : AppCompatActivity() {
         binding.previewStatus.text = null
         binding.previewPanel.visibility = View.GONE
         binding.browser.visibility = View.VISIBLE
+        if (adapter.thumbnails) adapter.notifyDataSetChanged()
     }
 
-    private fun showImage(index: Int) {
-        val session = activeExplorerSession() ?: return finish()
-        val entry = images.getOrNull(index) ?: return
-        val mime = PreviewData.mime(entry) ?: return
+    private fun step(delta: Int) {
+        val entry = selected ?: return
+        if (imageIndex >= 0) showImage(imageIndex + delta)
+        else if (page + delta in 0 until pageCount) showDocument(entry, page + delta)
+    }
+
+    private fun prepare(entry: VolumeEntry, previous: Boolean, next: Boolean): Long {
         val generation = ++previewGeneration
-        imageIndex = index
+        selected = entry
+        gestures.reset()
         binding.filterNames.clearFocus()
         getSystemService(InputMethodManager::class.java)
             ?.hideSoftInputFromWindow(binding.root.windowToken, 0)
         binding.browser.visibility = View.GONE
         binding.previewPanel.visibility = View.VISIBLE
         binding.previewImage.setImageDrawable(null)
+        binding.previewName.text = entry.name
+        binding.previewPrevious.isEnabled = previous
+        binding.previewNext.isEnabled = next
+        binding.previewStatus.setText(R.string.preview_loading)
+        return generation
+    }
+
+    private fun showDocument(entry: VolumeEntry, index: Int = 0) {
+        val session = activeExplorerSession() ?: return finish()
+        val generation = prepare(entry, false, false)
+        val pdf = Documents.isPdf(entry.name)
+        binding.previewPrevious.contentDescription = getString(R.string.prev_page)
+        binding.previewNext.contentDescription = getString(R.string.next_page)
+        fun current() = generation == previewGeneration && activeExplorerSession() === session
+        if (entry.sizeBytes !in 0L..(if (pdf) Documents.PDF_LIMIT else Documents.TEXT_LIMIT)) {
+            binding.previewStatus.setText(R.string.doc_limit)
+            return
+        }
+        if (pdf) {
+            if (entry.sizeBytes == 0L) {
+                binding.previewStatus.setText(R.string.doc_failure)
+                return
+            }
+            pageClient?.close()
+            page = index
+            pageCount = 0
+            pageClient = PdfPageClient(this, session, entry, index) { bitmap, count ->
+                if (!current() || isFinishing || isDestroyed) {
+                    bitmap?.recycle()
+                } else if (bitmap == null) {
+                    binding.previewStatus.setText(R.string.doc_failure)
+                } else {
+                    pageCount = count
+                    binding.previewName.text = getString(R.string.page_number, page + 1, count) + " · " + entry.name
+                    binding.previewStatus.text = null
+                    binding.previewPrevious.isEnabled = page > 0
+                    binding.previewNext.isEnabled = page + 1 < count
+                    binding.previewImage.setImageBitmap(bitmap)
+                }
+            }.also { it.start() }
+        } else {
+            worker.execute {
+                val text = try {
+                    if (entry.sizeBytes == 0L) "" else PreviewData.decode(entry.sizeBytes, ::current,
+                        { offset, size -> session.read(entry.path, offset, size) }, Documents::decodeText)
+                } catch (_: Exception) { null }
+                runOnUiThread {
+                    if (!current() || isFinishing || isDestroyed) return@runOnUiThread
+                    if (text == null) {
+                        binding.previewStatus.setText(R.string.doc_failure)
+                    } else {
+                        binding.previewStatus.text = null
+                        binding.previewText.text = text
+                        binding.textScroll.visibility = View.VISIBLE
+                        binding.textScroll.scrollTo(0, 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showImage(index: Int) {
+        val session = activeExplorerSession() ?: return finish()
+        val entry = images.getOrNull(index) ?: return
+        val mime = PreviewData.mime(entry) ?: return
+        imageIndex = index
+        val generation = prepare(entry, index > 0, index < images.lastIndex)
         binding.previewName.text = getString(R.string.preview_heading, index + 1, images.size, entry.name)
-        binding.previewPrevious.isEnabled = index > 0
-        binding.previewNext.isEnabled = index < images.lastIndex
+        binding.previewPrevious.contentDescription = getString(R.string.preview_previous)
+        binding.previewNext.contentDescription = getString(R.string.preview_next)
         if (entry.sizeBytes > PreviewData.MAX_BYTES) {
             binding.previewStatus.setText(R.string.preview_size_limit)
             return
@@ -251,6 +380,7 @@ class FileExplorerActivity : AppCompatActivity() {
         }
         binding.progress.visibility = View.VISIBLE
         binding.listEntries.isEnabled = false
+        binding.gridEntries.isEnabled = false
         binding.btnUp.isEnabled = false
         worker.execute {
             try {
@@ -267,10 +397,12 @@ class FileExplorerActivity : AppCompatActivity() {
                     binding.tvCurrentPath.text = path
                     binding.btnUp.isEnabled = path != "/"
                     binding.listEntries.isEnabled = true
+                    binding.gridEntries.isEnabled = true
                     folderEntries = listed
                     if (binding.filterNames.text.isEmpty()) filterEntries()
                     else binding.filterNames.text.clear()
                     binding.listEntries.setSelection(0)
+                    binding.gridEntries.setSelection(0)
                     binding.progress.visibility = View.GONE
                 }
             } catch (e: Exception) {
@@ -279,6 +411,7 @@ class FileExplorerActivity : AppCompatActivity() {
                     binding.progress.visibility = View.GONE
                     binding.btnUp.isEnabled = currentPath != "/"
                     binding.listEntries.isEnabled = true
+                    binding.gridEntries.isEnabled = true
                     Toast.makeText(this, R.string.list_failed, Toast.LENGTH_LONG).show()
                 }
             }
@@ -433,12 +566,6 @@ class FileExplorerActivity : AppCompatActivity() {
 
     private fun openFile(entry: VolumeEntry) {
         val mime = resolveMime(entry.path)
-        val isSupported = mime == "application/pdf" || mime.startsWith("image/") || mime.startsWith("text/")
-        if (!isSupported) {
-            Toast.makeText(this, getString(R.string.status_unsupported_preview), Toast.LENGTH_SHORT).show()
-            return
-        }
-
         AlertDialog.Builder(this)
             .setTitle(R.string.preview_plaintext_title)
             .setMessage(R.string.preview_plaintext_warning)
@@ -461,7 +588,10 @@ class FileExplorerActivity : AppCompatActivity() {
             .addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
 
         try {
-            startActivity(intent)
+            startActivity(Intent.createChooser(intent, getString(R.string.open_elsewhere)).apply {
+                putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                    arrayOf(android.content.ComponentName(this@FileExplorerActivity, MainActivity::class.java)))
+            })
         } catch (_: ActivityNotFoundException) {
             Toast.makeText(this, getString(R.string.status_no_viewer_app), Toast.LENGTH_SHORT).show()
         }
@@ -492,61 +622,5 @@ internal fun View.applyExplorerInsets() {
         // Use absolute values so rotation and repeated dispatch never accumulate padding.
         view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
         insets
-    }
-}
-
-private class EntryAdapter : BaseAdapter() {
-    private val entries = mutableListOf<VolumeEntry>()
-    private val sizeFormat = DecimalFormat("#.##")
-
-    fun submit(newEntries: List<VolumeEntry>) {
-        entries.clear()
-        entries.addAll(newEntries)
-        notifyDataSetChanged()
-    }
-
-    fun previewableImages(): List<VolumeEntry> = entries.filter { PreviewData.mime(it) != null }
-
-    override fun getCount(): Int = entries.size
-    override fun getItem(position: Int): VolumeEntry = entries[position]
-    override fun getItemId(position: Int): Long = position.toLong()
-
-    override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-        val holder: ItemExplorerEntryBinding
-        val root: View
-        if (convertView == null) {
-            holder = ItemExplorerEntryBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-            root = holder.root
-            root.tag = holder
-        } else {
-            root = convertView
-            holder = convertView.tag as ItemExplorerEntryBinding
-        }
-
-        val entry = getItem(position)
-        holder.ivIcon.setImageResource(
-            when {
-                entry.isDirectory -> android.R.drawable.ic_menu_agenda
-                PreviewData.mime(entry) != null -> android.R.drawable.ic_menu_gallery
-                else -> android.R.drawable.ic_menu_save
-            }
-        )
-        holder.tvName.text = entry.name
-        holder.tvMeta.text = if (entry.isDirectory) {
-            holder.root.context.getString(R.string.file_meta_folder)
-        } else {
-            val size = humanSize(entry.sizeBytes)
-            if (PreviewData.mime(entry) != null) holder.root.context.getString(
-                R.string.preview_hint, size
-            ) else size
-        }
-        return root
-    }
-
-    private fun humanSize(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
-        if (bytes < 1024 * 1024) return "${sizeFormat.format(bytes / 1024.0)} KB"
-        if (bytes < 1024L * 1024L * 1024L) return "${sizeFormat.format(bytes / (1024.0 * 1024.0))} MB"
-        return "${sizeFormat.format(bytes / (1024.0 * 1024.0 * 1024.0))} GB"
     }
 }

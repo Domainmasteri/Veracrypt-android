@@ -40,8 +40,21 @@ The native layer owns a duplicated read-only descriptor per opaque session.
   cleared after use. Closing the preview, stopping the activity or losing the
   session dismisses the image and discards late results. Bitmap and graphics
   memory are managed by Android and cannot be guaranteed to be erased.
-- Closing a preview or backgrounding the activity leaves the mounted session
-  accessible to authorized SAF clients. Use the explicit lock to close it.
+- Closing a preview or backgrounding the activity clears thumbnails. An open
+  session remains accessible to authorized clients until the inactivity deadline
+  or manual lock. The timer checks elapsed time including sleep. A suspended
+  process can run cleanup late, so the session checks the deadline on access
+  and before delivering queued reads. No guarantee of instantaneous memory
+  erasure, revocation of data already read or deletion of external copies.
+- PDF rendering is behind a non-exported isolated service. It receives a
+  read-only proxy descriptor for one file and returns bounded pixels via pipe.
+  The main process validates dimensions before allocation. Text may exist
+  in immutable strings until garbage collection.
+- External folder transfers use Android document providers selected by the
+  user. Both providers receive plaintext. The app cannot verify destination
+  encryption or atomic publication. It preflights paths, rejects name clashes
+  and tries to delete an incomplete new file on error. Earlier files and
+  directories can remain. No permission is persisted by the transfer.
 - External preview transfers plaintext to another application, which may retain
   or upload it. Grants are read-only and scoped to the selected content URI.
 - A process restart expires the in-memory mount. The provider fails closed and

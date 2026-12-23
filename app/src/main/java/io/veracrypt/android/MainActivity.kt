@@ -9,6 +9,7 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -37,6 +38,14 @@ class MainActivity : AppCompatActivity() {
     private var busy = false
     private var showingMounted = false
 
+    private val transfers = TransferFlow(this, { message ->
+        binding.tvStatus.text = message
+    }, { running ->
+        busy = running
+        binding.transfer.setText(if (running) R.string.transfer_cancel else R.string.transfer)
+        updateControls()
+    })
+
     private val pickContainer = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -48,9 +57,12 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
         binding = ActivityMainBinding.inflate(layoutInflater)
+        binding.root.applyExplorerInsets()
         setContentView(binding.root)
 
+        binding.transfer.setOnClickListener { transfers.toggle() }
         binding.btnOpenContainer.setOnClickListener {
             pickContainer.launch(arrayOf("*/*"))
         }
@@ -62,20 +74,69 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.btnLockContainer.setOnClickListener { lockContainer() }
+        binding.autoLock.setOnClickListener {
+            val values = SessionTimer.choices
+            AlertDialog.Builder(this).setTitle(R.string.auto_lock_title)
+                .setSingleChoiceItems(values.map { SessionTimer.label(this, it) }.toTypedArray(),
+                    values.indexOf(SessionTimer.interval(this))) { dialog, index ->
+                    SessionTimer.set(this, values[index])
+                    updateControls()
+                    dialog.dismiss()
+                }.show()
+        }
         updateControls()
+        if (savedInstanceState == null && intent.action == Intent.ACTION_VIEW) acceptContainer(intent)
+    }
+
+    private fun acceptContainer(request: Intent) {
+        val uri = request.data
+        val mime = request.type
+        val name = uri?.lastPathSegment.orEmpty().substringAfterLast('/').take(240)
+        if (VeraCryptDocumentsProvider.isMounted()) {
+            binding.tvStatus.setText(R.string.already_open)
+        } else if (uri == null || uri.scheme != "content" || uri.authority.isNullOrEmpty() ||
+            uri.authority?.substringAfterLast('@')?.startsWith("$packageName.") == true ||
+            request.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0 ||
+            (mime !in setOf("application/x-veracrypt", "application/x-veracrypt-volume") &&
+                name.substringAfterLast('.', "").lowercase() !in setOf("hc", "vc"))) {
+            binding.tvStatus.setText(R.string.intent_invalid)
+        } else {
+            AlertDialog.Builder(this).setTitle(R.string.open_incoming)
+                .setMessage(listOf(uri.authority, name).joinToString("\n"))
+                .setPositiveButton(R.string.btn_open_container) { _, _ -> onContainerSelected(uri) }
+                .setNegativeButton(android.R.string.cancel, null).show()
+        }
+    }
+
+    override fun onStop() {
+        transfers.cancel()
+        super.onStop()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        SessionTimer.interaction()
     }
 
     override fun onResume() {
         super.onResume()
+        SessionTimer.checkNow()
         updateControls()
     }
 
     private fun updateControls() {
         val mounted = VeraCryptDocumentsProvider.isMounted()
         if (!busy && mounted != showingMounted) {
-            binding.tvStatus.setText(if (mounted) R.string.status_mounted else R.string.status_idle)
+            binding.tvStatus.setText(if (mounted) R.string.status_mounted else if (SessionTimer.timedOut) R.string.auto_locked else R.string.status_idle)
             showingMounted = mounted
         }
+        binding.transfer.visibility = if (mounted) View.GONE else View.VISIBLE
+        binding.transfer.isEnabled = !busy || transfers.running
+        binding.btnOpenContainer.visibility = if (mounted) View.GONE else View.VISIBLE
+        binding.btnBrowseContainer.visibility = if (mounted) View.VISIBLE else View.GONE
+        binding.btnLockContainer.visibility = if (mounted) View.VISIBLE else View.GONE
+        binding.autoLock.text = getString(R.string.auto_lock_label,
+            SessionTimer.label(this, SessionTimer.interval(this)))
         binding.btnOpenContainer.isEnabled = !busy && !mounted
         binding.btnBrowseContainer.isEnabled = !busy && mounted
         binding.btnLockContainer.isEnabled = !busy && mounted
@@ -173,7 +234,11 @@ class MainActivity : AppCompatActivity() {
 
                 when (openResult) {
                     is SessionOpenResult.Success -> {
+                        SessionTimer.start(this, openResult.session)
                         VeraCryptDocumentsProvider.mount(openResult.session)
+                        openResult.session.onClose {
+                            runOnUiThread { if (!isDestroyed && !isFinishing) updateControls() }
+                        }
                         startActivity(Intent(this, FileExplorerActivity::class.java))
                     }
                     SessionOpenResult.WrongPassword ->
@@ -182,6 +247,8 @@ class MainActivity : AppCompatActivity() {
                         binding.tvStatus.text = getString(R.string.status_corrupt_header)
                     SessionOpenResult.UnsupportedHeader ->
                         binding.tvStatus.text = getString(R.string.status_unsupported_header)
+                    SessionOpenResult.Ntfs ->
+                        binding.tvStatus.setText(R.string.status_ntfs)
                     SessionOpenResult.UnsupportedFileSystem ->
                         binding.tvStatus.text = getString(R.string.status_unsupported_filesystem)
                     SessionOpenResult.InvalidFormat ->

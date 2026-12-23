@@ -1,0 +1,9 @@
+<resources>
+    <color name="vault_accent">#85DCC9</color>
+    <color name="vault_on_accent">#00382F</color>
+    <color name="vault_tint">#163F3B</color>
+    <color name="vault_surface">#101A1D</color>
+    <color name="vault_ink">#E1F2EF</color>
+    <color name="vault_muted">#A7C3BE</color>
+    <color name="vault_panel">#1D2B2F</color>
+</resources>

@@ -15,6 +15,7 @@ sealed interface SessionOpenResult {
     data object WrongPassword : SessionOpenResult
     data object CorruptHeader : SessionOpenResult
     data object UnsupportedHeader : SessionOpenResult
+    data object Ntfs : SessionOpenResult
     data object UnsupportedFileSystem : SessionOpenResult
     data object InvalidFormat : SessionOpenResult
     data object IoError : SessionOpenResult
@@ -40,8 +41,17 @@ class ContainerSession internal constructor(
         Thread(runnable, "veracrypt-session").apply { isDaemon = true }
     }
 
+    private val access = AtomicReference<(() -> Boolean)?>(null)
+
+    /** Install once. Providers and queued reads observe the same deadline as the UI. */
+    fun restrictAccess(allowed: () -> Boolean) {
+        check(access.compareAndSet(null, allowed))
+    }
+
+    private fun allowed() = !closed.get() && access.get()?.invoke() != false
+
     val isOpen: Boolean
-        get() = !closed.get() && NativeBridge.nativeIsOpen(handle)
+        get() = allowed() && NativeBridge.nativeIsOpen(handle)
 
     fun list(path: String): Array<VolumeEntry>? = execute {
         NativeBridge.nativeListDir(handle, path)
@@ -69,8 +79,16 @@ class ContainerSession internal constructor(
 
     private fun <T> execute(block: () -> T): T {
         val future = synchronized(gate) {
-            check(!closed.get()) { "Container session is closed" }
-            worker.submit(Callable(block))
+            check(allowed()) { "Container session is closed" }
+            worker.submit(Callable {
+                check(allowed()) { "Container session expired" }
+                val result = block()
+                if (!allowed()) {
+                    if (result is ByteArray) result.fill(0)
+                    error("Container session expired")
+                }
+                result
+            })
         }
         return try {
             future.get()
@@ -107,6 +125,10 @@ object ContainerSessionManager {
                     when (session.fileSystemType()) {
                         NativeBridge.FS_FAT32, NativeBridge.FS_EXFAT ->
                             SessionOpenResult.Success(session)
+                        NativeBridge.FS_NTFS -> {
+                            session.close()
+                            SessionOpenResult.Ntfs
+                        }
                         else -> {
                             session.close()
                             SessionOpenResult.UnsupportedFileSystem

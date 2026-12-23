@@ -8,11 +8,11 @@ VeraCrypt distribution.
 
 - Header decryption: AES-256-XTS with PBKDF2-HMAC-SHA-512 (500,000 iterations)
 - Filesystems: FAT32 and exFAT, read-only
-- Access: in-app browser with folder search and image preview, read-only SAF `DocumentsProvider`, and read-only
+- Access: list and grid views, folder search, image, text and PDF preview, read-only SAF `DocumentsProvider`, and read-only
   streaming to an external viewer
 - Android: minSdk 26, target/compileSdk 35
 
-Container creation, all filesystem writes, NTFS access, keyfiles, custom PIM,
+Container creation, in-container writes, NTFS access, keyfiles, custom PIM,
 hidden volumes, cipher cascades, and root/FUSE mounting are not supported.
 See [SUPPORTED_FEATURES.md](SUPPORTED_FEATURES.md) for the authoritative matrix
 and security limitations.
@@ -34,11 +34,30 @@ and security limitations.
 3. Type `png` in the folder search. Tap `Blue.PNG` and move to `Red.png` with
    the next button. These are deliberately tiny solid-colour images. Close the
    preview, clear the filter and tap `Wrong.jpg` to see the error state.
-4. Leaving the app closes the preview. The container stays open for browsing
-   and SAF access. Select **Lock** in the browser or **Lock container** on the
-   main screen when finished.
+4. Switch to the grid using the icon next to search. Tap the eye to opt into
+   thumbnails. Swipe horizontally between images, pinch or double-tap to zoom
+   and drag to pan. Swiping between pages resumes after zooming out.
+5. On the main screen set **Auto-lock** to 30 seconds. After that period without
+   interaction, the session denies new reads. The default is five minutes.
+   Select **Lock** in the browser to close immediately.
 
-A tap on a JPEG, PNG or WebP opens the in-app preview. Long-press an image
+## Reader controls in 0.2.0
+
+- Text is displayed as plain UTF-8 or BOM-marked UTF-16. PDF pages use a
+  separate isolated service. Tap the arrows or swipe to change pages.
+- Tap the open icon in a preview or long-press a file for the system chooser.
+  Opening a container from another app requires a readable content URI.
+- **Copy to a mounted folder** is a separate Android document-provider transfer.
+  Pick a folder or files, then select an already mounted writable destination
+  exposed by another app. Review the destination before confirming. The reader
+  cannot verify that the other provider encrypts anything. A regular destination
+  creates ordinary plaintext copies. This operation never mounts a volume or
+  adds files to the volume opened by this reader.
+- Stopping the explorer clears the preview and disables thumbnails. External
+  viewing and background time count towards auto-lock. Choose **Off** only
+  if you intend to lock manually.
+
+A tap on a JPEG, PNG or WebP opens the in-app preview. Long-press a file
 to request an external viewer, or a folder to export it. Confirm only if the
 recipient may keep a plaintext copy. Locking cannot erase copies already made.
 The interface follows the device language and includes Finnish and English.

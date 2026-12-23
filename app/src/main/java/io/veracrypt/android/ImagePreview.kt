@@ -7,16 +7,20 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 
 internal object ImagePreview {
-    fun decode(bytes: ByteArray, expectedMime: String): Bitmap {
+    fun decode(bytes: ByteArray, expectedMime: String, edge: Int = 2048): Bitmap {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         require(options.outMimeType == expectedMime)
         options.inSampleSize = PreviewData.sampleSize(options.outWidth, options.outHeight)
+        require(edge in 128..2048)
+        while (maxOf(options.outWidth, options.outHeight) > edge * options.inSampleSize) {
+            options.inSampleSize *= 2
+        }
         options.inJustDecodeBounds = false
         options.inPreferredConfig = Bitmap.Config.ARGB_8888
         val transform = if (expectedMime == "image/jpeg") orientation(bytes) else null
         val image = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options))
-        if (image.width > 2048 || image.height > 2048) {
+        if (image.width > edge || image.height > edge) {
             image.recycle()
             throw IllegalArgumentException("Invalid sampled dimensions")
         }
